@@ -70,12 +70,15 @@ kotlin {
             implementation(libs.compose.uiToolingPreview)
             implementation(libs.androidx.lifecycle.viewmodelCompose)
             implementation(libs.androidx.lifecycle.runtimeCompose)
-            //Ktor
+            // Ktor
             implementation(libs.ktor.client.core)
-            //Kotlinx DateTime
+            // Kotlinx DateTime
             implementation(libs.kotlinx.datetime)
+            // Fluent
             implementation(libs.fluent)
             implementation(libs.fluent.icons.extended)
+            // FastCollect
+            implementation("io.github.sooniln:fastcollect-kotlin:1.0.1")
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

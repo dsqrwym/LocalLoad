@@ -25,7 +25,7 @@ class LoadTestEngine(
     private val scheduler: Scheduler,
 ) {
     private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.IO)
-    private val metricsCollector = MetricsCollector()
+    private val metricsCollector = MetricsCollector(config)
     private val executor = KtorExecutor(
         client = HttpProvider(config.http).client,
         recorder = metricsCollector
@@ -90,7 +90,7 @@ class LoadTestEngine(
         autoStopJob?.cancel()
 
         scope.launch {
-            metricsCollector.flush()
+            // metricsCollector.flush()
             workerPool.shutdown()
             _isStopped.value = true // 通知外部：清理工作已完成
             scope.cancel()

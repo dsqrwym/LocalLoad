@@ -1,21 +1,22 @@
 package org.dsqrwym.localload.ui
 
-
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.OutlinedCard
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.component.Button
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.TextField
-import org.dsqrwym.localload.engine.metrics.TestReport
 import org.dsqrwym.localload.ui.viewmodel.LoadTestViewModel
 import org.dsqrwym.localload.util.roundToDisplay
+import org.dsqrwym.localload.util.toFormattedReport
 
 @Composable
 fun LoadTestScreen(
@@ -61,7 +62,7 @@ fun LoadTestScreen(
         }
 
         item {
-            StatusCard(title = "Status", value = if (state.isRunning) "RUNNING" else "IDLE")
+            StatusCard(value = if (state.isRunning) "RUNNING" else "IDLE")
         }
 
         item {
@@ -83,12 +84,18 @@ fun LoadTestScreen(
         }
         report?.let {
             item {
-                ReportScreen(
-                    report = it,
-                    onClose = {
-                        viewModel.clearReport()
-                    }
-                )
+                SelectionContainer {
+                    Text(
+                        text = it.toFormattedReport(),
+                        fontFamily = FontFamily.Monospace
+                    )
+                }
+                Button(
+                    onClick = viewModel::clearReport,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("Close")
+                }
             }
         }
     }
@@ -120,7 +127,6 @@ private fun MetricsCard(
 
 @Composable
 private fun StatusCard(
-    title: String,
     value: String
 ) {
 
@@ -130,91 +136,9 @@ private fun StatusCard(
         Column(
             modifier = Modifier.padding(16.dp)
         ) {
-            Text(title)
+            Text("Status")
             Spacer(Modifier.height(4.dp))
             Text(value)
         }
-    }
-}
-
-@Composable
-private fun ReportCard(
-    title: String,
-    content: @Composable ColumnScope.() -> Unit
-) {
-    OutlinedCard(
-        modifier = Modifier.fillMaxWidth()
-    ) {
-        Column(
-            modifier = Modifier.padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Text(text = title)
-
-            HorizontalDivider()
-
-            content()
-        }
-    }
-}
-
-@Composable
-fun ReportScreen(
-    report: TestReport,
-    onClose: () -> Unit
-) {
-
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-
-        Text(text = "Test Report",)
-
-        Spacer(Modifier.height(8.dp))
-
-        ReportCard(title = "Latency") {
-            ReportRow("P50", "${report.p50LatencyMs} ms")
-            ReportRow("P95", "${report.p95LatencyMs} ms")
-            ReportRow("P99", "${report.p99LatencyMs} ms")
-            ReportRow("Avg", "${report.avgLatencyMs.roundToDisplay()} ms")
-            ReportRow("Max", "${report.maxLatencyMs} ms")
-        }
-
-        ReportCard(title = "Throughput") {
-            ReportRow("Avg RPS", report.avgRps.roundToDisplay())
-            ReportRow("Max RPS", report.maxRps.toString())
-            ReportRow("Min RPS", report.minRps.toString())
-        }
-
-        ReportCard(title = "Errors") {
-            ReportRow("Success Rate", "${(report.successRate * 100).roundToDisplay()} %")
-            ReportRow("Error Rate", "${(report.errorRate * 100).roundToDisplay()} %")
-        }
-
-        Spacer(Modifier.weight(1f))
-
-        Button(
-            onClick = onClose,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Text("Close")
-        }
-    }
-}
-
-@Composable
-private fun ReportRow(
-    label: String,
-    value: String
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.SpaceBetween
-    ) {
-        Text(label)
-        Text(value)
     }
 }

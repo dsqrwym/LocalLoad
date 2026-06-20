@@ -1,11 +1,11 @@
 package org.dsqrwym.localload.engine
 
 import kotlinx.coroutines.*
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.first
 import org.dsqrwym.localload.engine.config.LoadTestConfig
 import org.dsqrwym.localload.engine.config.WorkerPoolMode
 import org.dsqrwym.localload.engine.execution.KtorExecutor
-import org.dsqrwym.localload.engine.execution.RequestResult
 import org.dsqrwym.localload.engine.execution.RequestTask
 import org.dsqrwym.localload.engine.http.HttpProvider
 import org.dsqrwym.localload.engine.metrics.MetricsCollector
@@ -26,14 +26,15 @@ class LoadTestEngine(
 ) {
     private val scope = CoroutineScope(SupervisorJob() + AppDispatchers.IO)
     private val metricsCollector = MetricsCollector(config)
+    private val httpProvider = HttpProvider(config.http, config.concurrency)
+    private val client = httpProvider.client
     private val executor = KtorExecutor(
-        client = HttpProvider(config.http).client,
+        client = client,
         recorder = metricsCollector
     )
     private var metricsTickerJob: Job? = null
 
     private val _isStopped = MutableStateFlow(false)
-    val isStopped: StateFlow<Boolean> = _isStopped.asStateFlow()
 
     // 根据配置模式工厂化创建
     private val workerPool: WorkerPool = when (config.workerPoolMode) {
@@ -52,16 +53,10 @@ class LoadTestEngine(
         }
     }
 
-    /**
-     * Engine统一结果总线
-     */
-    private val resultFlow = MutableSharedFlow<RequestResult>(replay = 0, extraBufferCapacity = 1024)
-
     @Volatile
     private var running = false
 
     private var schedulerJob: Job? = null
-    private var resultCollectorJob: Job? = null
     private var autoStopJob: Job? = null
 
     fun start() {
@@ -85,20 +80,22 @@ class LoadTestEngine(
         scheduler.stop()
 
         schedulerJob?.cancel()
-        resultCollectorJob?.cancel()
         metricsTickerJob?.cancel()
         autoStopJob?.cancel()
 
         scope.launch {
-            // metricsCollector.flush()
             workerPool.shutdown()
+            httpProvider.close()
             _isStopped.value = true // 通知外部：清理工作已完成
             scope.cancel()
         }
     }
 
-    fun results(): Flow<RequestResult> {
-        return resultFlow.asSharedFlow()
+    /**
+     * 等待引擎完全停止
+     */
+    suspend fun awaitTermination() {
+        _isStopped.first { it }
     }
 
     fun metricsCollector(): MetricsCollector = metricsCollector

@@ -5,7 +5,7 @@ import io.ktor.client.engine.js.*
 import io.ktor.client.plugins.*
 import io.ktor.client.request.*
 
-actual class HttpProvider actual constructor(val httpConfig: HttpConfig) {
+actual class HttpProvider actual constructor(val httpConfig: HttpConfig, concurrency: Int) {
     actual val capabilities: HttpProviderCapabilities = object : HttpProviderCapabilities {
         override val supportsKeepAlive: Boolean = false
         override val supportsCompressionControl: Boolean = false
@@ -35,4 +35,7 @@ actual class HttpProvider actual constructor(val httpConfig: HttpConfig) {
          */
     }
 
+    actual fun close() {
+        client.close()
+    }
 }

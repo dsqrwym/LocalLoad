@@ -70,13 +70,11 @@ fun LoadTestScreen(
                 totalRequests = state.totalRequests,
                 currentRps = state.currentRps,
                 avgLatencyMs = state.avgLatencyMs,
-                errorRate = state.errorRate
+                errorRate = state.errorRate,
+                currentThroughput = state.currentThroughput,
+                totalBytesRead = state.totalBytesRead
             )
             Spacer(Modifier.height(12.dp))
-
-            state.lastLatencyMs?.let {
-                Text("Last Latency: $it ms")
-            }
 
             state.message?.let {
                 Text(it)
@@ -106,7 +104,9 @@ private fun MetricsCard(
     totalRequests: Long,
     currentRps: Double,
     avgLatencyMs: Double,
-    errorRate: Double
+    errorRate: Double,
+    currentThroughput: String,
+    totalBytesRead: String
 ) {
     OutlinedCard(
         modifier = Modifier.fillMaxWidth(),
@@ -118,7 +118,9 @@ private fun MetricsCard(
             Text("Metrics")
             HorizontalDivider()
             Text("Total Requests: $totalRequests")
+            Text("Total Bytes: $totalBytesRead")
             Text("Current RPS: ${currentRps.roundToDisplay()}")
+            Text("Throughput: $currentThroughput")
             Text("Average Latency: ${avgLatencyMs.roundToDisplay()} ms")
             Text("Error Rate: ${errorRate.roundToDisplay()} %")
         }

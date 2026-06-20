@@ -10,7 +10,6 @@ package org.dsqrwym.localload.util
  * │ Latency │ 17 ms │ 63 ms │
  * └─────────┴───────┴───────┘
  *
- * 注意：数据行之间无分隔线（autocannon 风格），仅在表头与首行数据之间有分隔线
  */
 internal fun buildTable(
     headers: List<String>,

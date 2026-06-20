@@ -3,10 +3,11 @@ package org.dsqrwym.localload.engine
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.flow.*
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.dsqrwym.localload.engine.config.LoadTestConfig
-import org.dsqrwym.localload.engine.execution.RequestResult
 import org.dsqrwym.localload.engine.metrics.MetricsCollector
 import org.dsqrwym.localload.engine.metrics.TestReport
 import org.dsqrwym.localload.engine.scheduler.Scheduler
@@ -32,34 +33,39 @@ class LoadTestController(
     val state: StateFlow<ControllerState> = _state.asStateFlow()
 
     // START TEST
-    fun start(config: LoadTestConfig): Flow<RequestResult> {
-        if (engine != null) {
-            stop()
-        }
-
+    fun start(config: LoadTestConfig) {
+        val oldEngine = engine
         _state.value = ControllerState.Starting
 
-        val newEngine = LoadTestEngine(
-            config = config,
-            scheduler = scheduler,
-        )
-
-        engine = newEngine
-        currentConfig = config
-        lastReport = null
-
-        newEngine.start()
-
         scope.launch {
-            newEngine.isStopped.first { it }
-            lastReport = newEngine.metricsCollector().buildReport()
-            engine = null
-            currentConfig = null
-            _state.value = ControllerState.Idle
-        }
+            if (oldEngine != null) {
+                oldEngine.stop()
+                oldEngine.awaitTermination()
+            }
 
-        _state.value = ControllerState.Running
-        return newEngine.results()
+            val newEngine = LoadTestEngine(
+                config = config,
+                scheduler = scheduler,
+            )
+
+            engine = newEngine
+            currentConfig = config
+            lastReport = null
+
+            newEngine.start()
+
+            scope.launch {
+                newEngine.awaitTermination()
+                lastReport = newEngine.metricsCollector().buildReport()
+                if (engine == newEngine) {
+                    engine = null
+                    currentConfig = null
+                }
+                _state.value = ControllerState.Idle
+            }
+
+            _state.value = ControllerState.Running
+        }
     }
 
     // STOP TEST

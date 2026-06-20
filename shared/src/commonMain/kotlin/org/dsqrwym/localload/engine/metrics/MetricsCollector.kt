@@ -46,7 +46,7 @@ class MetricsCollector(val config: LoadTestConfig) : ExecutionRecorder {
      * @Volatile 保证了多线程环境下数组引用的内存可见性（当数组扩容指向新引用时，其他线程能立刻感知）。
      */
     @Volatile
-    private var latencies = LongArray(1024)
+    private var latencies = LongArray(10000)
 
     @Volatile
     private var latencyCount = 0
@@ -155,22 +155,27 @@ class MetricsCollector(val config: LoadTestConfig) : ExecutionRecorder {
     }
 
     /**
-     * 测试结束时调用
-     */
-    fun flush() {
-        tick()
-    }
-
-    /**
      * 运行时瞬时状态快照（常用于 UI/CLI 的每秒轮询看板）
      */
     fun snapshot(): MetricsSnapshot {
         val total = totalRequests.load()
+        val rps = if (secondBuckets.isEmpty()) {
+            currentSecondCount.load().toDouble()
+        } else {
+            secondBuckets.last().toDouble()
+        }
+        val throughput = if (secondByteBuckets.isEmpty()) {
+            currentSecondBytes.load().toDouble()
+        } else {
+            secondByteBuckets.last().toDouble()
+        }
         return MetricsSnapshot(
             totalRequests = total,
             successCount = successCount.load(),
             errorCount = errorCount.load(),
-            currentRps = currentSecondCount.load().toDouble(),
+            totalBytesRead = totalBytesRead.load(),
+            currentRps = rps,
+            currentThroughput = throughput,
             errorRate = if (total == 0L) 0.0 else errorCount.load().toDouble() / total,
             avgLatencyMs = mean
         )

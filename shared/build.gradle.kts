@@ -57,6 +57,7 @@ kotlin {
         }
         jvmMain.dependencies {
             implementation(libs.ktor.client.okhttp)
+            implementation("org.slf4j:slf4j-simple:2.1.0-alpha1")
         }
         iosMain.dependencies {
             implementation(libs.ktor.client.darwin)
@@ -78,7 +79,7 @@ kotlin {
             implementation(libs.fluent)
             implementation(libs.fluent.icons.extended)
             // FastCollect
-            implementation("io.github.sooniln:fastcollect-kotlin:1.0.1")
+            implementation(libs.fastcollect.kotlin)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

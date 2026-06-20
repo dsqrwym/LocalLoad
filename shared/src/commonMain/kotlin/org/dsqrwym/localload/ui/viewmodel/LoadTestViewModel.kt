@@ -11,8 +11,8 @@ import kotlinx.coroutines.launch
 import org.dsqrwym.localload.engine.ControllerState
 import org.dsqrwym.localload.engine.LoadTestController
 import org.dsqrwym.localload.engine.config.LoadTestConfig
-import org.dsqrwym.localload.engine.execution.RequestResult
 import org.dsqrwym.localload.engine.metrics.TestReport
+import org.dsqrwym.localload.util.toBytesDisplay
 import kotlin.time.Duration.Companion.milliseconds
 
 data class LoadTestUiState(
@@ -23,9 +23,8 @@ data class LoadTestUiState(
     val currentRps: Double = 0.0,
     val avgLatencyMs: Double = 0.0,
     val errorRate: Double = 0.0,
-
-    val lastLatencyMs: Long? = null,
-    val lastSuccess: Boolean? = null,
+    val currentThroughput: String = "0 B/s",
+    val totalBytesRead: String = "0 B",
 
     val message: String? = null
 )
@@ -107,16 +106,7 @@ class LoadTestViewModel(
             _uiState.value.copy(
                 message = "running..."
             )
-        val flow = controller.start(config)
-
-        resultJob?.cancel()
-
-        resultJob =
-            viewModelScope.launch {
-                flow.collect { result ->
-                    handleResult(result)
-                }
-            }
+        controller.start(config)
     }
 
     fun stopTest() {
@@ -125,16 +115,6 @@ class LoadTestViewModel(
 
     fun clearReport() {
         _report.value = null
-    }
-
-    private fun handleResult(
-        result: RequestResult
-    ) {
-        _uiState.value =
-            _uiState.value.copy(
-                lastLatencyMs = result.latencyMs,
-                lastSuccess = result.success
-            )
     }
 
     private fun startMetricsPolling() {
@@ -149,7 +129,9 @@ class LoadTestViewModel(
                             totalRequests = snapshot.totalRequests,
                             currentRps = snapshot.currentRps,
                             avgLatencyMs = snapshot.avgLatencyMs,
-                            errorRate = snapshot.errorRate
+                            errorRate = snapshot.errorRate,
+                            currentThroughput = "${snapshot.currentThroughput.toLong().toBytesDisplay()}/s",
+                            totalBytesRead = snapshot.totalBytesRead.toBytesDisplay()
                         )
                 }
                 delay(500.milliseconds)

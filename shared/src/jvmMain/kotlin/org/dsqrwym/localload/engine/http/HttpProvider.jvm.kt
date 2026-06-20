@@ -2,10 +2,15 @@ package org.dsqrwym.localload.engine.http
 
 import io.ktor.client.*
 import io.ktor.client.engine.okhttp.*
+import okhttp3.ConnectionPool
 import okhttp3.Dispatcher
 import okhttp3.Protocol
+import java.util.concurrent.TimeUnit
 
-actual class HttpProvider actual constructor(val httpConfig: HttpConfig) {
+actual class HttpProvider actual constructor(val httpConfig: HttpConfig, concurrency: Int) {
+    private var okhttpDispatcher: Dispatcher? = null
+    private var okhttpConnectionPool: ConnectionPool? = null
+
     actual val capabilities: HttpProviderCapabilities = object : HttpProviderCapabilities {
         override val supportsKeepAlive: Boolean = true
         override val supportsCompressionControl: Boolean = true
@@ -20,12 +25,17 @@ actual class HttpProvider actual constructor(val httpConfig: HttpConfig) {
                 // 显示禁用 OkHttp 的缓存，虽然默认开启
                 cache(null)
 
-                dispatcher(
-                    Dispatcher().apply {
-                        maxRequestsPerHost = Int.MAX_VALUE
-                        maxRequests = Int.MAX_VALUE
-                    }
-                )
+                val dispatcher = Dispatcher().apply {
+                    maxRequestsPerHost = concurrency
+                    maxRequests = concurrency
+                }
+                okhttpDispatcher = dispatcher
+                dispatcher(dispatcher)
+
+                val pool = ConnectionPool(concurrency, httpConfig.keepAliveDurationMs, TimeUnit.MILLISECONDS)
+                okhttpConnectionPool = pool
+                connectionPool(pool)
+
                 protocols(
                     when (httpConfig.version) {
                         HttpVersion.AUTO ->
@@ -38,7 +48,7 @@ actual class HttpProvider actual constructor(val httpConfig: HttpConfig) {
                             listOf(Protocol.HTTP_1_1)
 
                         HttpVersion.HTTP2 ->
-                            listOf(Protocol.HTTP_2)
+                            listOf(Protocol.HTTP_2, Protocol.HTTP_1_1)
                     }
                 )
                 // OkHttp 默认 keepAlive 为 true
@@ -67,5 +77,11 @@ actual class HttpProvider actual constructor(val httpConfig: HttpConfig) {
                 }
             }
         }
+    }
+
+    actual fun close() {
+        client.close()
+        okhttpDispatcher?.executorService?.shutdownNow()
+        okhttpConnectionPool?.evictAll()
     }
 }

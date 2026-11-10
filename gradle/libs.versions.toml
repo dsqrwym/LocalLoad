@@ -14,6 +14,7 @@ composeMultiplatform = "1.11.1"
 fastcollectKotlin = "1.0.1"
 fastcollectKotlinVersion = "1.0.1"
 fluent = "v0.1.0"
+hdrhistogramKotlin = "0.0.9"
 junit = "4.13.2"
 kotlin = "2.4.0"
 kotlin-wrappers = "2026.6.2"
@@ -21,12 +22,14 @@ kotlinx-coroutines = "1.11.0"
 kotlinxDatetime = "0.8.0"
 ktor = "3.5.0"
 material3 = "1.11.0-alpha07"
+netty = "4.1.142.Final"
 
 [libraries]
 androidx-collection = { module = "androidx.collection:collection", version.ref = "collection" }
 fastcollect-kotlin = { module = "io.github.sooniln:fastcollect-kotlin", version.ref = "fastcollectKotlinVersion" }
 fluent = { module = "io.github.compose-fluent:fluent", version.ref = "fluent" }
 fluent-icons-extended = { module = "io.github.compose-fluent:fluent-icons-extended", version.ref = "fluent" }
+hdrhistogram-kotlin = { module = "io.github.dsqrwym:hdrhistogram-kotlin", version.ref = "hdrhistogramKotlin" }
 kotlin-test = { module = "org.jetbrains.kotlin:kotlin-test", version.ref = "kotlin" }
 kotlin-testJunit = { module = "org.jetbrains.kotlin:kotlin-test-junit", version.ref = "kotlin" }
 junit = { module = "junit:junit", version.ref = "junit" }
@@ -44,8 +47,11 @@ compose-material3 = { module = "org.jetbrains.compose.material3:material3", vers
 compose-ui = { module = "org.jetbrains.compose.ui:ui", version.ref = "composeMultiplatform" }
 compose-components-resources = { module = "org.jetbrains.compose.components:components-resources", version.ref = "composeMultiplatform" }
 compose-uiToolingPreview = { module = "org.jetbrains.compose.ui:ui-tooling-preview", version.ref = "composeMultiplatform" }
+kotlinx-coroutines-core = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-core", version.ref = "kotlinx-coroutines" }
+kotlinx-coroutines-test = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-test", version.ref = "kotlinx-coroutines" }
 kotlinx-coroutinesSwing = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-swing", version.ref = "kotlinx-coroutines" }
 kotlinx-datetime = { module = "org.jetbrains.kotlinx:kotlinx-datetime", version.ref = "kotlinxDatetime" }
+netty-codec-http = { module = "io.netty:netty-codec-http", version.ref = "netty" }
 wrappers-browser = { module = "org.jetbrains.kotlin-wrappers:kotlin-browser", version.ref = "kotlin-wrappers" }
 
 # Ktor core & plugins

@@ -34,5 +34,6 @@ plugins {
 
 include(":androidApp")
 include(":desktopApp")
+include(":engine")
 include(":shared")
 include(":webApp")

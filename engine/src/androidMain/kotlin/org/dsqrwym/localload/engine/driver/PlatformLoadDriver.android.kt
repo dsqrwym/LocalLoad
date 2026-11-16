@@ -1,11 +1,33 @@
 package org.dsqrwym.localload.engine.driver
 
+import io.netty.channel.EventLoopGroup
+import io.netty.channel.nio.NioEventLoopGroup
+import io.netty.channel.socket.SocketChannel
+import io.netty.channel.socket.nio.NioSocketChannel
+import io.netty.handler.ssl.SslContext
 import org.dsqrwym.localload.engine.capabilities.EngineCapabilities
+import org.dsqrwym.localload.engine.config.HttpVersion
 import org.dsqrwym.localload.engine.config.PreparedRequestSpec
+import org.dsqrwym.localload.engine.driver.netty.NettyLoadDriver
+import org.dsqrwym.localload.engine.driver.netty.NettyTransportConfig
+import org.dsqrwym.localload.engine.driver.netty.buildJdkClientSslContext
+
+private object AndroidNettyTransportConfig : NettyTransportConfig {
+    override val engineName: String = "Netty 4 (Android / NIO)"
+    override val channelClass: Class<out SocketChannel> = NioSocketChannel::class.java
+
+    override fun createEventLoopGroup(threadCount: Int): EventLoopGroup =
+        NioEventLoopGroup(threadCount)
+
+    override fun createSslContext(allowInsecureTls: Boolean, httpVersion: HttpVersion): SslContext =
+        buildJdkClientSslContext(allowInsecureTls, httpVersion)
+}
 
 internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
+    private val delegate = NettyLoadDriver(AndroidNettyTransportConfig)
+
     override val capabilities: EngineCapabilities = EngineCapabilities(
-        engineName = "Netty 4 (Android NIO)",
+        engineName = AndroidNettyTransportConfig.engineName,
         supportsKeepAlive = true,
         supportsCompressionControl = true,
         supportsHttpVersionSelection = true,
@@ -23,6 +45,6 @@ internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
         onWarmupFinished: () -> Unit,
         stopSignal: StopSignal,
     ) {
-        error("Netty Android load driver will be implemented in M2.")
+        delegate.execute(spec, sink, onWarmupFinished, stopSignal)
     }
 }

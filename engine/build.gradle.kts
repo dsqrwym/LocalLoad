@@ -42,10 +42,23 @@ kotlin {
     sourceSets {
         val nettyMain by creating {
             dependsOn(commonMain.get())
+            dependencies {
+                implementation(libs.netty.codec.http)
+                implementation(libs.netty.codec.http2)
+                implementation(libs.netty.handler)
+            }
         }
 
         jvmMain {
             dependsOn(nettyMain)
+            dependencies {
+                implementation(libs.netty.transport.native.epoll)
+                runtimeOnly("io.netty:netty-transport-native-epoll:${libs.versions.netty.get()}:linux-x86_64")
+                runtimeOnly("io.netty:netty-transport-native-epoll:${libs.versions.netty.get()}:linux-aarch_64")
+                implementation(libs.netty.transport.native.kqueue)
+                runtimeOnly("io.netty:netty-transport-native-kqueue:${libs.versions.netty.get()}:osx-x86_64")
+                runtimeOnly("io.netty:netty-transport-native-kqueue:${libs.versions.netty.get()}:osx-aarch_64")
+            }
         }
 
         androidMain {
@@ -60,10 +73,6 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
-        }
-
-        jvmTest.dependencies {
-            implementation(libs.netty.codec.http)
         }
     }
 }

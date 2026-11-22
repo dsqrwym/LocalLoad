@@ -34,7 +34,7 @@ class LoadTestSessionTest {
         supportsPipelining = true,
         supportsInsecureTls = true,
         supportsExactConcurrency = true,
-        supportsExactByteCounts = true,
+        supportsWireByteCounts = true,
     )
 
     private fun validated(spec: LoadTestSpec): ValidatedLoadTestSpec {
@@ -53,10 +53,13 @@ class LoadTestSessionTest {
                 onWarmupFinished: () -> Unit,
                 stopSignal: StopSignal,
             ) {
-                sink.onSuccess(latencyNs = 5_000_000L, statusCode = 200, bytesRead = 10L) // warmup
+                sink.onWireBytesRead(100L)
+                sink.onSuccess(latencyNs = 5_000_000L, statusCode = 200, bodyBytesRead = 10L) // warmup
                 onWarmupFinished()
-                sink.onSuccess(latencyNs = 200_000L, statusCode = 200, bytesRead = 50L)
-                sink.onSuccess(latencyNs = 400_000L, statusCode = 200, bytesRead = 50L)
+                sink.onWireBytesRead(120L)
+                sink.onSuccess(latencyNs = 200_000L, statusCode = 200, bodyBytesRead = 50L)
+                sink.onWireBytesRead(130L)
+                sink.onSuccess(latencyNs = 400_000L, statusCode = 200, bodyBytesRead = 50L)
             }
         }
 
@@ -84,7 +87,8 @@ class LoadTestSessionTest {
 
         val completed = assertIs<SessionState.Completed>(terminal)
         assertEquals(2L, completed.report.totalRequests)
-        assertEquals(100L, completed.report.totalBytesRead)
+        assertEquals(250L, completed.report.totalWireBytesRead)
+        assertEquals(100L, completed.report.totalBodyBytesRead)
         assertTrue(observedStates.any { it is SessionState.WarmingUp })
         assertTrue(observedStates.any { it is SessionState.Running })
         assertTrue(observedStates.last() is SessionState.Completed)

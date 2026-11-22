@@ -85,6 +85,7 @@ internal class NettyConnectionSlot(
     private val requestTemplate: ByteBuf,
     private val sslContext: SslContext?,
     private val transport: NettyTransportConfig,
+    private val wireCounter: WireByteCountingHandler,
     private val sink: MetricsSink,
     private val stopSignal: StopSignal,
     private val budget: RequestBudget,
@@ -203,6 +204,7 @@ internal class NettyConnectionSlot(
                             sslContext.newHandler(ch.alloc(), spec.url.host, spec.url.port)
                         )
                     }
+                    pipeline.addLast(wireCounter)
                     pipeline.addLast(LoadHttpResponseDecoder(isHeadMethod))
                     if (compressionEnabled) {
                         pipeline.addLast(HttpContentDecompressor())
@@ -382,7 +384,7 @@ internal class NettyConnectionSlot(
                 sink.onSuccess(
                     latencyNs = System.nanoTime() - startNs,
                     statusCode = statusCode,
-                    bytesRead = bytesRead,
+                    bodyBytesRead = bytesRead,
                     expectedIntervalNs = expectedIntervalNs,
                 )
             }
@@ -457,6 +459,7 @@ internal class NettyConnectionSlot(
                     if (redirectSsl != null) {
                         pipeline.addLast(redirectSsl.newHandler(ch.alloc(), targetUrl.host, targetUrl.port))
                     }
+                    pipeline.addLast(wireCounter)
                     pipeline.addLast(LoadHttpResponseDecoder(method == HttpMethod.HEAD))
                     if (compressionEnabled) {
                         pipeline.addLast(HttpContentDecompressor())
@@ -520,7 +523,7 @@ internal class NettyConnectionSlot(
                                     sink.onSuccess(
                                         latencyNs = System.nanoTime() - originStartNs,
                                         statusCode = rStatus,
-                                        bytesRead = rBytes,
+                                        bodyBytesRead = rBytes,
                                         expectedIntervalNs = expectedIntervalNs,
                                     )
                                 }

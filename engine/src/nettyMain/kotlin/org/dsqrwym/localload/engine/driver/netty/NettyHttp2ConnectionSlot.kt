@@ -52,6 +52,7 @@ internal class NettyHttp2ConnectionSlot(
     private val bodyTemplate: ByteBuf?,
     private val http1RequestTemplate: ByteBuf,
     private val sslContext: SslContext?,
+    private val wireCounter: WireByteCountingHandler,
     private val sink: MetricsSink,
     private val stopSignal: StopSignal,
     private val budget: RequestBudget,
@@ -315,6 +316,7 @@ internal class NettyHttp2ConnectionSlot(
             .build()
         h2Handler = handler
         val pipeline = channel.pipeline()
+        pipeline.addLast(wireCounter)
         pipeline.addLast(handler)
         pipeline.addLast(H2LifecycleHandler())
         if (channel.isActive) {
@@ -407,7 +409,7 @@ internal class NettyHttp2ConnectionSlot(
             sink.onSuccess(
                 latencyNs = System.nanoTime() - state.startNs,
                 statusCode = state.statusCode,
-                bytesRead = state.bytesRead,
+                bodyBytesRead = state.bytesRead,
                 expectedIntervalNs = state.expectedIntervalNs,
             )
         }
@@ -471,6 +473,7 @@ internal class NettyHttp2ConnectionSlot(
     private fun installHttp1FallbackPipeline(channel: Channel) {
         usingHttp1Fallback = true
         val pipeline = channel.pipeline()
+        pipeline.addLast(wireCounter)
         pipeline.addLast(LoadHttpResponseDecoder(isHeadMethod))
         if (compressionEnabled) {
             pipeline.addLast(HttpContentDecompressor())

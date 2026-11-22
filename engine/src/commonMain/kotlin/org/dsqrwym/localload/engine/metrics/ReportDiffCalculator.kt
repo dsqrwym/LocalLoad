@@ -13,7 +13,12 @@ public object ReportDiffCalculator {
         p95LatencyNs = delta(baseline.latency.p95Ns.toDouble(), current.latency.p95Ns.toDouble()),
         p99LatencyNs = delta(baseline.latency.p99Ns.toDouble(), current.latency.p99Ns.toDouble()),
         errorRate = delta(baseline.errorRate, current.errorRate),
-        avgBytesPerSec = delta(baseline.bytesPerSec.avg, current.bytesPerSec.avg),
+        avgWireBytesPerSec = if (baseline.wireBytesPerSec != null && current.wireBytesPerSec != null) {
+            delta(baseline.wireBytesPerSec.avg, current.wireBytesPerSec.avg)
+        } else {
+            null
+        },
+        avgBodyBytesPerSec = delta(baseline.bodyBytesPerSec.avg, current.bodyBytesPerSec.avg),
     )
 
     private fun delta(baseline: Double, current: Double): MetricDelta {

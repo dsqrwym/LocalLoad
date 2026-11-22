@@ -47,10 +47,11 @@ class MetricsEngineConcurrencyTest {
                             errorKind = RequestErrorKind.REQUEST_TIMEOUT,
                         )
                     } else {
+                        engine.onWireBytesRead(180L)
                         engine.onSuccess(
                             latencyNs = 100_000L + (i % 1_000) * 1_000L,
                             statusCode = 200,
-                            bytesRead = 64L,
+                            bodyBytesRead = 64L,
                         )
                     }
                 }

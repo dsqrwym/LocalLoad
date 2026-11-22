@@ -6,6 +6,7 @@ public enum class EngineLimitation {
     BROWSER_CORS_RESTRICTED,
     BROWSER_CONNECTION_LIMIT,
     BROWSER_FORBIDDEN_HEADERS,
+    BROWSER_NO_WIRE_BYTE_COUNTS,
     SYSTEM_MANAGED_HTTP_VERSION,
 }
 
@@ -18,7 +19,7 @@ public data class EngineCapabilities(
     public val supportsPipelining: Boolean,
     public val supportsInsecureTls: Boolean,
     public val supportsExactConcurrency: Boolean,
-    public val supportsExactByteCounts: Boolean,
+    public val supportsWireByteCounts: Boolean,
     public val limitations: List<EngineLimitation> = emptyList(),
 )
 

@@ -27,10 +27,12 @@ internal class StopSignal {
 }
 
 internal interface MetricsSink {
+    fun onWireBytesRead(bytes: Long) {}
+
     fun onSuccess(
         latencyNs: Long,
         statusCode: Int,
-        bytesRead: Long,
+        bodyBytesRead: Long,
         expectedIntervalNs: Long = 0L,
     )
 

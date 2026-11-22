@@ -71,6 +71,7 @@ public class LoadTestSession private constructor(
         engineName = driver.capabilities.engineName,
         startedAtEpochMs = startedAtEpochMs,
         runId = runId,
+        supportsWireByteCounts = driver.capabilities.supportsWireByteCounts,
     )
     private val stopSignal = StopSignal()
     private val started = AtomicBoolean(false)

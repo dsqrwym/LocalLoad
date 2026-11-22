@@ -35,7 +35,7 @@ internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
         supportsPipelining = true,
         supportsInsecureTls = true,
         supportsExactConcurrency = true,
-        supportsExactByteCounts = true,
+        supportsWireByteCounts = true,
         limitations = emptyList(),
     )
 

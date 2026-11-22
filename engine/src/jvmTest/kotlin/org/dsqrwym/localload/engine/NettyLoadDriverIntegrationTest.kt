@@ -68,7 +68,11 @@ class NettyLoadDriverIntegrationTest {
             assertEquals(500L, completed.report.totalRequests)
             assertEquals(500L, completed.report.successCount)
             assertEquals(0L, completed.report.errorCount)
-            assertEquals(500L * payload.size.toLong(), completed.report.totalBytesRead)
+            assertEquals(500L * payload.size.toLong(), completed.report.totalBodyBytesRead)
+            assertTrue(
+                (completed.report.totalWireBytesRead ?: 0L) > completed.report.totalBodyBytesRead,
+                "Expected wire bytes > body bytes: wire=${completed.report.totalWireBytesRead}, body=${completed.report.totalBodyBytesRead}",
+            )
             assertEquals(mapOf(200 to 500L), completed.report.statusCounts)
             assertTrue(completed.report.latency.p50Ns > 0L)
         }
@@ -89,7 +93,7 @@ class NettyLoadDriverIntegrationTest {
             val completed = assertIs<SessionState.Completed>(terminal)
             assertEquals(100L, completed.report.totalRequests)
             assertEquals(100L, completed.report.successCount)
-            assertEquals(100L * payload.size.toLong(), completed.report.totalBytesRead)
+            assertEquals(100L * payload.size.toLong(), completed.report.totalBodyBytesRead)
         }
     }
 
@@ -109,7 +113,7 @@ class NettyLoadDriverIntegrationTest {
             )
             val completed = assertIs<SessionState.Completed>(terminal)
             assertEquals(40L, completed.report.successCount)
-            assertEquals(40L * expectedEchoBytes, completed.report.totalBytesRead)
+            assertEquals(40L * expectedEchoBytes, completed.report.totalBodyBytesRead)
         }
     }
 
@@ -126,7 +130,11 @@ class NettyLoadDriverIntegrationTest {
             )
             val completed = assertIs<SessionState.Completed>(terminal)
             assertEquals(50L, completed.report.successCount)
-            assertEquals(0L, completed.report.totalBytesRead)
+            assertEquals(0L, completed.report.totalBodyBytesRead)
+            assertTrue(
+                (completed.report.totalWireBytesRead ?: 0L) > 0L,
+                "Expected HEAD wire bytes > 0, got ${completed.report.totalWireBytesRead}",
+            )
         }
     }
 
@@ -144,13 +152,13 @@ class NettyLoadDriverIntegrationTest {
             )
             val completed = assertIs<SessionState.Completed>(terminal)
             assertEquals(400L, completed.report.successCount)
-            assertEquals(400L * payload.size.toLong(), completed.report.totalBytesRead)
+            assertEquals(400L * payload.size.toLong(), completed.report.totalBodyBytesRead)
         }
     }
 
     @Test
     fun compressionDecompressesGzipResponse() {
-        val payload = "compressed-content-".repeat(20).encodeToByteArray()
+        val payload = "compressed-content-".repeat(100).encodeToByteArray()
         LoopbackServerHarness(responsePayload = payload).use { server ->
             val terminal = runSession(
                 LoadTestSpec(
@@ -162,7 +170,11 @@ class NettyLoadDriverIntegrationTest {
             )
             val completed = assertIs<SessionState.Completed>(terminal)
             assertEquals(20L, completed.report.successCount)
-            assertEquals(20L * payload.size.toLong(), completed.report.totalBytesRead)
+            assertEquals(20L * payload.size.toLong(), completed.report.totalBodyBytesRead)
+            assertTrue(
+                (completed.report.totalWireBytesRead ?: Long.MAX_VALUE) < completed.report.totalBodyBytesRead,
+                "Expected gzipped wire bytes < decoded body bytes: wire=${completed.report.totalWireBytesRead}, body=${completed.report.totalBodyBytesRead}",
+            )
         }
     }
 
@@ -192,7 +204,7 @@ class NettyLoadDriverIntegrationTest {
                 )
             )
             assertEquals(mapOf(200 to 20L), follow.report.statusCounts)
-            assertEquals(20L * "redirected-ok".encodeToByteArray().size.toLong(), follow.report.totalBytesRead)
+            assertEquals(20L * "redirected-ok".encodeToByteArray().size.toLong(), follow.report.totalBodyBytesRead)
         }
     }
 

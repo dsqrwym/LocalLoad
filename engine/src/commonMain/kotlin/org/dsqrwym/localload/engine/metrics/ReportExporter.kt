@@ -37,33 +37,54 @@ public object ReportExporter {
         appendLine()
 
         appendLine("Throughput:")
+        val throughputRows = buildList {
+            add(
+                listOf(
+                    "Req/Sec",
+                    report.rps.p01.toString(),
+                    report.rps.p02p5.toString(),
+                    report.rps.p50.toString(),
+                    report.rps.p97p5.toString(),
+                    formatFixed(report.rps.avg, 2),
+                    formatFixed(report.rps.stdev, 2),
+                    report.rps.min.toString(),
+                    report.rps.max.toString(),
+                )
+            )
+            val wireStats = report.wireBytesPerSec
+            if (wireStats != null) {
+                add(
+                    listOf(
+                        "Wire/Sec",
+                        formatBytes(wireStats.p01.toDouble()),
+                        formatBytes(wireStats.p02p5.toDouble()),
+                        formatBytes(wireStats.p50.toDouble()),
+                        formatBytes(wireStats.p97p5.toDouble()),
+                        formatBytes(wireStats.avg),
+                        formatBytes(wireStats.stdev),
+                        formatBytes(wireStats.min.toDouble()),
+                        formatBytes(wireStats.max.toDouble()),
+                    )
+                )
+            }
+            add(
+                listOf(
+                    "Body/Sec",
+                    formatBytes(report.bodyBytesPerSec.p01.toDouble()),
+                    formatBytes(report.bodyBytesPerSec.p02p5.toDouble()),
+                    formatBytes(report.bodyBytesPerSec.p50.toDouble()),
+                    formatBytes(report.bodyBytesPerSec.p97p5.toDouble()),
+                    formatBytes(report.bodyBytesPerSec.avg),
+                    formatBytes(report.bodyBytesPerSec.stdev),
+                    formatBytes(report.bodyBytesPerSec.min.toDouble()),
+                    formatBytes(report.bodyBytesPerSec.max.toDouble()),
+                )
+            )
+        }
         appendLine(
             formatTable(
                 headers = listOf("Stat", "1%", "2.5%", "50%", "97.5%", "Avg", "Stdev", "Min", "Max"),
-                rows = listOf(
-                    listOf(
-                        "Req/Sec",
-                        report.rps.p01.toString(),
-                        report.rps.p02p5.toString(),
-                        report.rps.p50.toString(),
-                        report.rps.p97p5.toString(),
-                        formatFixed(report.rps.avg, 2),
-                        formatFixed(report.rps.stdev, 2),
-                        report.rps.min.toString(),
-                        report.rps.max.toString(),
-                    ),
-                    listOf(
-                        "Bytes/Sec",
-                        formatBytes(report.bytesPerSec.p01.toDouble()),
-                        formatBytes(report.bytesPerSec.p02p5.toDouble()),
-                        formatBytes(report.bytesPerSec.p50.toDouble()),
-                        formatBytes(report.bytesPerSec.p97p5.toDouble()),
-                        formatBytes(report.bytesPerSec.avg),
-                        formatBytes(report.bytesPerSec.stdev),
-                        formatBytes(report.bytesPerSec.min.toDouble()),
-                        formatBytes(report.bytesPerSec.max.toDouble()),
-                    ),
-                ),
+                rows = throughputRows,
             )
         )
 
@@ -88,7 +109,8 @@ public object ReportExporter {
         appendLine("  Total Requests : ${report.totalRequests}")
         appendLine("  Success Count  : ${report.successCount} (${formatFixed(report.successRate * 100.0, 2)}%)")
         appendLine("  Error Count    : ${report.errorCount} (${formatFixed(report.errorRate * 100.0, 2)}%)")
-        appendLine("  Total Read     : ${formatBytes(report.totalBytesRead.toDouble())}")
+        appendLine("  Wire Read      : ${report.totalWireBytesRead?.let { formatBytes(it.toDouble()) } ?: "N/A"}")
+        appendLine("  Body Read      : ${formatBytes(report.totalBodyBytesRead.toDouble())}")
     }
 
     public fun toHgrm(

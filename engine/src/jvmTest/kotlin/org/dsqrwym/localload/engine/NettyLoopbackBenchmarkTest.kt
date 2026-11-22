@@ -52,19 +52,22 @@ class NettyLoopbackBenchmarkTest {
                     session.start()
                     val completed = assertIs<SessionState.Completed>(session.awaitCompletion())
                     val report = completed.report
-                    val avgRps = report.totalRequests.toDouble() / (report.elapsedMs.coerceAtLeast(1L) / 1_000.0)
-                    val mbPerSec = (report.totalBytesRead.toDouble() / 1_048_576.0) / (report.elapsedMs.coerceAtLeast(1L) / 1_000.0)
+                    val durationSec = report.elapsedMs.coerceAtLeast(1L) / 1_000.0
+                    val avgRps = report.totalRequests.toDouble() / durationSec
+                    val wireMbPerSec = ((report.totalWireBytesRead ?: 0L).toDouble() / 1_048_576.0) / durationSec
+                    val bodyMbPerSec = (report.totalBodyBytesRead.toDouble() / 1_048_576.0) / durationSec
                     println(
                         String.format(
                             Locale.ROOT,
-                            "BENCH_CASE[%s]: engine=%s elapsed=%dms req=%d err=%d rps=%.0f mbps=%.2f p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms",
+                            "BENCH_CASE[%s]: engine=%s elapsed=%dms req=%d err=%d rps=%.0f wireMBps=%.2f bodyMBps=%.2f p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms",
                             name,
                             report.engineName,
                             report.elapsedMs,
                             report.totalRequests,
                             report.errorCount,
                             avgRps,
-                            mbPerSec,
+                            wireMbPerSec,
+                            bodyMbPerSec,
                             report.latency.p50Ns / 1_000_000.0,
                             report.latency.p95Ns / 1_000_000.0,
                             report.latency.p99Ns / 1_000_000.0,
@@ -110,19 +113,22 @@ class NettyLoopbackBenchmarkTest {
                     session.start()
                     val completed = assertIs<SessionState.Completed>(session.awaitCompletion())
                     val report = completed.report
-                    val avgRps = report.totalRequests.toDouble() / (report.elapsedMs.coerceAtLeast(1L) / 1_000.0)
-                    val mbPerSec = (report.totalBytesRead.toDouble() / 1_048_576.0) / (report.elapsedMs.coerceAtLeast(1L) / 1_000.0)
+                    val durationSec = report.elapsedMs.coerceAtLeast(1L) / 1_000.0
+                    val avgRps = report.totalRequests.toDouble() / durationSec
+                    val wireMbPerSec = ((report.totalWireBytesRead ?: 0L).toDouble() / 1_048_576.0) / durationSec
+                    val bodyMbPerSec = (report.totalBodyBytesRead.toDouble() / 1_048_576.0) / durationSec
                     println(
                         String.format(
                             Locale.ROOT,
-                            "BENCH_CASE[%s]: engine=%s elapsed=%dms req=%d err=%d rps=%.0f mbps=%.2f p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms",
+                            "BENCH_CASE[%s]: engine=%s elapsed=%dms req=%d err=%d rps=%.0f wireMBps=%.2f bodyMBps=%.2f p50=%.3fms p95=%.3fms p99=%.3fms max=%.3fms",
                             name,
                             report.engineName,
                             report.elapsedMs,
                             report.totalRequests,
                             report.errorCount,
                             avgRps,
-                            mbPerSec,
+                            wireMbPerSec,
+                            bodyMbPerSec,
                             report.latency.p50Ns / 1_000_000.0,
                             report.latency.p95Ns / 1_000_000.0,
                             report.latency.p99Ns / 1_000_000.0,

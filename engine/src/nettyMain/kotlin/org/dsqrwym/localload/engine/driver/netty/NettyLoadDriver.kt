@@ -83,6 +83,7 @@ internal class NettyLoadDriver(
         }
 
         val isOpenLoop = spec.spec.mode is LoadMode.OpenLoop
+        val wireCounter = WireByteCountingHandler(sink)
         val slots = ArrayList<ManagedSlot>(maxConnections)
         for (idx in 0 until maxConnections) {
             val eventLoop = eventLoops[idx % workerThreads]
@@ -95,6 +96,7 @@ internal class NettyLoadDriver(
                     bodyTemplate = bodyTemplate,
                     http1RequestTemplate = requestTemplate,
                     sslContext = sslContext,
+                    wireCounter = wireCounter,
                     sink = sink,
                     stopSignal = stopSignal,
                     budget = budget,
@@ -114,6 +116,7 @@ internal class NettyLoadDriver(
                     requestTemplate = requestTemplate,
                     sslContext = sslContext,
                     transport = transport,
+                    wireCounter = wireCounter,
                     sink = sink,
                     stopSignal = stopSignal,
                     budget = budget,

@@ -19,20 +19,24 @@ class MetricsEngineTest {
             runId = "warmup-test",
         )
 
-        engine.onSuccess(latencyNs = 5_000_000L, statusCode = 200, bytesRead = 100L)
+        engine.onWireBytesRead(200L)
+        engine.onSuccess(latencyNs = 5_000_000L, statusCode = 200, bodyBytesRead = 100L)
         engine.onError(latencyNs = 9_000_000L, errorKind = RequestErrorKind.CONNECTION_RESET)
         assertEquals(0L, engine.currentTotalRequests)
 
         engine.markWarmupFinished()
-        engine.onSuccess(latencyNs = 250_000L, statusCode = 200, bytesRead = 64L)
-        engine.onSuccess(latencyNs = 500_000L, statusCode = 404, bytesRead = 32L)
+        engine.onWireBytesRead(160L)
+        engine.onSuccess(latencyNs = 250_000L, statusCode = 200, bodyBytesRead = 64L)
+        engine.onWireBytesRead(110L)
+        engine.onSuccess(latencyNs = 500_000L, statusCode = 404, bodyBytesRead = 32L)
         engine.onError(latencyNs = 1_500_000L, errorKind = RequestErrorKind.REQUEST_TIMEOUT)
 
         val report = engine.buildReport(finalElapsedMs = 1_000L)
         assertEquals(3L, report.totalRequests)
         assertEquals(1L, report.successCount)
         assertEquals(2L, report.errorCount)
-        assertEquals(96L, report.totalBytesRead)
+        assertEquals(270L, report.totalWireBytesRead)
+        assertEquals(96L, report.totalBodyBytesRead)
         assertEquals(mapOf(200 to 1L, 404 to 1L), report.statusCounts)
         assertEquals(mapOf(RequestErrorKind.REQUEST_TIMEOUT to 1L), report.errorCounts)
         assertTrue(report.latency.minNs in 249_000L..251_000L)
@@ -50,7 +54,7 @@ class MetricsEngineTest {
 
         repeat(100) { idx ->
             val latencyNs = 100_000L + idx * 1_000L // 0.100ms .. 0.199ms
-            engine.onSuccess(latencyNs = latencyNs, statusCode = 200, bytesRead = 128L)
+            engine.onSuccess(latencyNs = latencyNs, statusCode = 200, bodyBytesRead = 128L)
         }
 
         val snapshot = engine.sample(elapsedMs = 1_000L)
@@ -77,7 +81,7 @@ class MetricsEngineTest {
         engine.onSuccess(
             latencyNs = 10_000_000L,
             statusCode = 200,
-            bytesRead = 10L,
+            bodyBytesRead = 10L,
             expectedIntervalNs = 1_000_000L,
         )
         // Value above 60s trackable bound should clamp safely without throwing.
@@ -93,5 +97,29 @@ class MetricsEngineTest {
 
         val decoded = Histogram.decodeFromCompressedBase64(report.histogramV2Base64)
         assertTrue(decoded.totalCount > 2L)
+    }
+
+    @Test
+    fun omitsWireByteFieldsWhenWireCountsUnsupported() {
+        val engine = MetricsEngine(
+            spec = LoadTestSpec(url = "https://example.com/web"),
+            engineName = "Browser Fetch",
+            startedAtEpochMs = 4_000L,
+            runId = "no-wire",
+            supportsWireByteCounts = false,
+        )
+
+        engine.onWireBytesRead(512L)
+        engine.onSuccess(latencyNs = 300_000L, statusCode = 200, bodyBytesRead = 42L)
+
+        val snapshot = engine.sample(elapsedMs = 1_000L)
+        kotlin.test.assertNull(snapshot.totalWireBytesRead)
+        kotlin.test.assertNull(snapshot.currentWireBytesPerSec)
+        assertEquals(42L, snapshot.totalBodyBytesRead)
+
+        val report = engine.buildReport(finalElapsedMs = 1_000L)
+        kotlin.test.assertNull(report.totalWireBytesRead)
+        kotlin.test.assertNull(report.wireBytesPerSec)
+        assertEquals(42L, report.totalBodyBytesRead)
     }
 }

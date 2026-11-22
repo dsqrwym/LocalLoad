@@ -67,7 +67,11 @@ class NettyHttp2IntegrationTest {
             )
             assertEquals(400L, completed.report.successCount)
             assertEquals(0L, completed.report.errorCount)
-            assertEquals(400L * payload.size.toLong(), completed.report.totalBytesRead)
+            assertEquals(400L * payload.size.toLong(), completed.report.totalBodyBytesRead)
+            assertTrue(
+                (completed.report.totalWireBytesRead ?: 0L) > completed.report.totalBodyBytesRead,
+                "Expected H2 wire bytes > body bytes: wire=${completed.report.totalWireBytesRead}, body=${completed.report.totalBodyBytesRead}",
+            )
         }
     }
 
@@ -90,7 +94,7 @@ class NettyHttp2IntegrationTest {
                 )
             )
             assertEquals(200L, completed.report.successCount)
-            assertEquals(200L * payload.size.toLong(), completed.report.totalBytesRead)
+            assertEquals(200L * payload.size.toLong(), completed.report.totalBodyBytesRead)
         }
     }
 
@@ -122,13 +126,13 @@ class NettyHttp2IntegrationTest {
                 )
             )
             assertEquals(50L, h1Completed.report.successCount)
-            assertEquals(50L * "auto-h1".encodeToByteArray().size.toLong(), h1Completed.report.totalBytesRead)
+            assertEquals(50L * "auto-h1".encodeToByteArray().size.toLong(), h1Completed.report.totalBodyBytesRead)
         }
     }
 
     @Test
     fun http2PostEchoAndGzipCompressionWork() {
-        val rawText = "h2-gzip-".repeat(25).encodeToByteArray()
+        val rawText = "h2-gzip-".repeat(250).encodeToByteArray()
         LoopbackServerHarness(responsePayload = rawText, enableHttp2 = true).use { server ->
             val expectedEcho = "POST|h2-header|{\"k\":1}".encodeToByteArray().size.toLong()
             val echo = assertIs<SessionState.Completed>(
@@ -145,7 +149,7 @@ class NettyHttp2IntegrationTest {
                 )
             )
             assertEquals(30L, echo.report.successCount)
-            assertEquals(30L * expectedEcho, echo.report.totalBytesRead)
+            assertEquals(30L * expectedEcho, echo.report.totalBodyBytesRead)
 
             val gzip = assertIs<SessionState.Completed>(
                 runSession(
@@ -158,7 +162,11 @@ class NettyHttp2IntegrationTest {
                 )
             )
             assertEquals(20L, gzip.report.successCount)
-            assertEquals(20L * rawText.size.toLong(), gzip.report.totalBytesRead)
+            assertEquals(20L * rawText.size.toLong(), gzip.report.totalBodyBytesRead)
+            assertTrue(
+                (gzip.report.totalWireBytesRead ?: Long.MAX_VALUE) < gzip.report.totalBodyBytesRead,
+                "Expected H2 gzipped wire bytes < decoded body bytes: wire=${gzip.report.totalWireBytesRead}, body=${gzip.report.totalBodyBytesRead}",
+            )
         }
     }
 

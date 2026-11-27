@@ -25,18 +25,53 @@ kotlin {
             jvmTarget = JvmTarget.JVM_21
         }
         withHostTest {}
+        withDeviceTest {
+            instrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+            packaging {
+                resources {
+                    excludes += "/META-INF/{AL2.0,LGPL2.1}"
+                    excludes += "/META-INF/INDEX.LIST"
+                    excludes += "/META-INF/io.netty.versions.properties"
+                }
+            }
+        }
     }
 
+    val iosTestInfoPlist = layout.projectDirectory.file("src/iosTest/resources/Info.plist").asFile.absolutePath
     iosArm64()
-    iosSimulatorArm64()
+    iosSimulatorArm64 {
+        binaries.withType<org.jetbrains.kotlin.gradle.plugin.mpp.TestExecutable>().configureEach {
+            linkerOpts("-sectcreate", "__TEXT", "__info_plist", iosTestInfoPlist)
+        }
+    }
+
+    val webBenchUrl = providers.gradleProperty("localload.webBenchUrl").orNull
 
     js {
-        browser()
+        browser {
+            testTask {
+                if (!webBenchUrl.isNullOrBlank()) {
+                    environment("LOCALLOAD_WEB_BENCH_URL", webBenchUrl)
+                }
+                useKarma {
+                    useChromeHeadlessNoSandbox()
+                }
+            }
+        }
     }
 
     @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
-        browser()
+        browser {
+            testTask {
+                if (!webBenchUrl.isNullOrBlank()) {
+                    environment("LOCALLOAD_WEB_BENCH_URL", webBenchUrl)
+                }
+                useKarma {
+                    useChromeHeadlessNoSandbox()
+                }
+            }
+        }
     }
 
     sourceSets {
@@ -73,6 +108,13 @@ kotlin {
         commonTest.dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
+        }
+
+        named("androidDeviceTest").dependencies {
+            implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
+            implementation(libs.androidx.testExt.junit)
+            implementation(libs.androidx.espresso.core)
         }
     }
 }

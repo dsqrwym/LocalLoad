@@ -205,13 +205,21 @@ public object ReportExporter {
                 }
             }
         }
+        val topBorder = widths.joinToString("─┬─", prefix = "┌─", postfix = "─┐") { "─".repeat(it) }
+        val midBorder = widths.joinToString("─┼─", prefix = "├─", postfix = "─┤") { "─".repeat(it) }
+        val bottomBorder = widths.joinToString("─┴─", prefix = "└─", postfix = "─┘") { "─".repeat(it) }
+        fun formatRow(cells: List<String>): String =
+            cells.mapIndexed { col, text -> text.padEnd(widths[col]) }
+                .joinToString(" │ ", prefix = "│ ", postfix = " │")
+
         return buildString {
-            appendLine(headers.mapIndexed { col, text -> text.padEnd(widths[col]) }.joinToString(" | "))
-            appendLine(widths.joinToString("-+-") { "-".repeat(it) })
-            rows.forEachIndexed { index, row ->
-                val line = row.mapIndexed { col, text -> text.padEnd(widths[col]) }.joinToString(" | ")
-                if (index < rows.lastIndex) appendLine(line) else append(line)
+            appendLine(topBorder)
+            appendLine(formatRow(headers))
+            appendLine(midBorder)
+            for (row in rows) {
+                appendLine(formatRow(row))
             }
+            append(bottomBorder)
         }
     }
 }

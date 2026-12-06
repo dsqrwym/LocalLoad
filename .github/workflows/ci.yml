@@ -51,8 +51,8 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run Linux JVM (Epoll), Android Host, and Web Browser tests
-        run: ./gradlew :engine:jvmTest :engine:testAndroidHostTest :engine:jsBrowserTest :engine:wasmJsBrowserTest --stacktrace
+      - name: Run Linux JVM (Epoll), Android Host, Web Browser, Shared, and Desktop checks
+        run: ./gradlew :engine:jvmTest :engine:testAndroidHostTest :engine:jsBrowserTest :engine:wasmJsBrowserTest :shared:jvmTest :desktopApp:compileKotlin --stacktrace
 
   macos-ios-engine:
     runs-on: macos-latest
@@ -82,5 +82,5 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Run macOS JVM (KQueue), iOS Arm64 compile, and iOS Simulator tests
-        run: ./gradlew :engine:jvmTest :engine:compileKotlinIosArm64 :engine:iosSimulatorArm64Test --stacktrace
+      - name: Run macOS JVM (KQueue), iOS Arm64 compile, iOS Simulator tests, and Shared iOS compile
+        run: ./gradlew :engine:jvmTest :engine:compileKotlinIosArm64 :engine:iosSimulatorArm64Test :shared:compileKotlinIosArm64 --stacktrace

@@ -98,6 +98,8 @@ class ReportDiffAndExportTest {
         val report = engine.buildReport(finalElapsedMs = 1_000L)
 
         val text = ReportExporter.toAutocannonText(report)
+        assertTrue(text.contains("┌"))
+        assertTrue(text.contains("└"))
         assertTrue(text.contains("Latency (ms):"))
         assertTrue(text.contains("Throughput:"))
         assertTrue(text.contains("Wire/Sec"))

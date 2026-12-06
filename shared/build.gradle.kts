@@ -8,6 +8,10 @@ plugins {
     alias(libs.plugins.composeCompiler)
 }
 
+compose.resources {
+    packageOfResClass = "org.dsqrwym.localload.shared.resources"
+}
+
 kotlin {
     listOf(
         iosArm64(),
@@ -53,40 +57,22 @@ kotlin {
     sourceSets {
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
-            implementation(libs.ktor.client.okhttp)
-        }
-        jvmMain.dependencies {
-            implementation(libs.ktor.client.okhttp)
-            implementation("org.slf4j:slf4j-simple:2.1.0-alpha1")
-        }
-        iosMain.dependencies {
-            implementation(libs.ktor.client.darwin)
         }
         commonMain.dependencies {
+            implementation(projects.engine)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
-            implementation(libs.compose.material3)
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.uiToolingPreview)
-            implementation(libs.androidx.lifecycle.viewmodelCompose)
-            implementation(libs.androidx.lifecycle.runtimeCompose)
-            // Ktor
-            implementation(libs.ktor.client.core)
-            // Kotlinx DateTime
+            implementation(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
-            // Fluent
             implementation(libs.fluent)
             implementation(libs.fluent.icons.extended)
-            // FastCollect
-            implementation(libs.fastcollect.kotlin)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
-        }
-        webMain.dependencies {
-            implementation(libs.ktor.client.js)
-            implementation(libs.wrappers.browser)
+            implementation(libs.kotlinx.coroutines.test)
         }
     }
 }

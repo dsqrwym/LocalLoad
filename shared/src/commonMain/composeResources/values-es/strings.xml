@@ -77,6 +77,9 @@
     <string name="tooltip_export_hgrm">Exportar registro completo de percentiles HdrHistogram (.hgrm).</string>
     <string name="tooltip_export_csv">Exportar distribución de percentiles en formato CSV.</string>
     <string name="tooltip_export_json">Exportar informe completo y histograma V2 en JSON.</string>
+    <string name="tooltip_quick_guide">Guía rápida y alineación con autocannon</string>
+    <string name="guide_title">Guía de medición</string>
+    <string name="guide_body">Lazo cerrado mantiene N conexiones enviando peticiones continuamente (equivalente a autocannon -c N -p P). Lazo abierto programa envíos por RPS con corrección de omisión coordinada. Wire cuenta cabeceras y carga útil sin procesar; los errores de transporte/tiempo de espera no contaminan la latencia HTTP ni Req/Sec.</string>
 
     <string name="field_url">URL de destino</string>
     <string name="field_url_placeholder">http://127.0.0.1:8080/api</string>

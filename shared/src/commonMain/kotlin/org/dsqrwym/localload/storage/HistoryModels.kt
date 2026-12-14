@@ -29,6 +29,7 @@ data class AppSettings(
 data class HistoryEntry(
     val report: LoadTestReport,
     val savedAtEpochMs: Long,
+    val configSummary: String? = null,
 )
 
 data class RequestPreset(
@@ -143,6 +144,7 @@ object HistoryJsonCodec {
         return JsonElement.JsonObject(
             linkedMapOf(
                 "savedAtEpochMs" to JsonElement.JsonNumber(entry.savedAtEpochMs.toString()),
+                "configSummary" to (entry.configSummary?.let(JsonElement::JsonString) ?: JsonElement.JsonNull),
                 "report" to JsonElement.JsonObject(
                     linkedMapOf(
                         "id" to JsonElement.JsonString(r.id),
@@ -221,7 +223,11 @@ object HistoryJsonCodec {
         // Validate HdrHistogram V2 payload strictly on import so corrupted files fail explicitly.
         ReportExporter.extractPercentileSeries(report)
 
-        return HistoryEntry(report = report, savedAtEpochMs = savedAt)
+        return HistoryEntry(
+            report = report,
+            savedAtEpochMs = savedAt,
+            configSummary = obj.stringOrNull("configSummary"),
+        )
     }
 
     private fun encodeLatency(l: LatencyStats): JsonElement.JsonObject = JsonElement.JsonObject(

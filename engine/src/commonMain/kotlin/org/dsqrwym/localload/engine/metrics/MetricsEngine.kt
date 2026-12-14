@@ -50,6 +50,7 @@ internal class MetricsEngine(
     private val coCorrectedUsed = AtomicBoolean(false)
 
     private val totalRequests = AtomicLong(0L)
+    private val completedResponses = AtomicLong(0L)
     private val successCount = AtomicLong(0L)
     private val errorCount = AtomicLong(0L)
     private val totalWireBytesRead = AtomicLong(0L)
@@ -107,6 +108,7 @@ internal class MetricsEngine(
 
         recordLatency(latencyNs, expectedIntervalNs)
         totalRequests.fetchAndAdd(1L)
+        completedResponses.fetchAndAdd(1L)
         if (statusCode in HTTP_SUCCESS_MIN..HTTP_SUCCESS_MAX) {
             successCount.fetchAndAdd(1L)
         } else {
@@ -133,11 +135,9 @@ internal class MetricsEngine(
     ) {
         if (!recordingActive.load()) return
 
-        recordLatency(latencyNs, expectedIntervalNs)
+        // Transport/timeout failures increment error counters only; never pollute HTTP response latency or Req/Sec.
         totalRequests.fetchAndAdd(1L)
         errorCount.fetchAndAdd(1L)
-        intervalRequests.fetchAndAdd(1L)
-        secondRequests.fetchAndAdd(1L)
         errorKindCounts.fetchAndAddAt(errorKind.ordinal, 1L)
     }
 
@@ -251,11 +251,17 @@ internal class MetricsEngine(
             }
         }
 
+        val safeElapsedMs = finalElapsedMs.coerceAtLeast(0L)
+        val timeScale = if (safeElapsedMs > 0L) MS_PER_SECOND.toDouble() / safeElapsedMs.toDouble() else null
+        val rpsAvg = timeScale?.let { completedResponses.load().toDouble() * it }
+        val wireAvg = if (supportsWireByteCounts) timeScale?.let { totalWireBytesRead.load().toDouble() * it } else null
+        val bodyAvg = timeScale?.let { totalBodyBytesRead.load().toDouble() * it }
+
         return LoadTestReport(
             id = runId,
             label = spec.label,
             startedAtEpochMs = startedAtEpochMs,
-            elapsedMs = finalElapsedMs.coerceAtLeast(0L),
+            elapsedMs = safeElapsedMs,
             url = spec.url,
             method = spec.method,
             httpVersionUsed = spec.http.version,
@@ -269,13 +275,13 @@ internal class MetricsEngine(
             totalWireBytesRead = if (supportsWireByteCounts) totalWireBytesRead.load() else null,
             totalBodyBytesRead = totalBodyBytesRead.load(),
             latency = latencyStats,
-            rps = computeDistribution(secondRpsBuckets, secondBucketCount),
+            rps = computeDistribution(secondRpsBuckets, secondBucketCount, timeWeightedAvg = rpsAvg),
             wireBytesPerSec = if (supportsWireByteCounts) {
-                computeDistribution(secondWireByteBuckets, secondBucketCount)
+                computeDistribution(secondWireByteBuckets, secondBucketCount, timeWeightedAvg = wireAvg)
             } else {
                 null
             },
-            bodyBytesPerSec = computeDistribution(secondBodyByteBuckets, secondBucketCount),
+            bodyBytesPerSec = computeDistribution(secondBodyByteBuckets, secondBucketCount, timeWeightedAvg = bodyAvg),
             statusCounts = statusMap,
             errorCounts = errorMap,
             histogramV2Base64 = totalHistogram.encodeToCompressedBase64(),
@@ -304,8 +310,13 @@ internal class MetricsEngine(
         val remainingBodyBytes = secondBodyBytes.exchange(0L)
         if (remainingReq == 0L && remainingWireBytes == 0L && remainingBodyBytes == 0L) return
 
-        val spanMs = (finalElapsedMs - lastSecondMarkMs).coerceAtLeast(1L)
-        val scale = MS_PER_SECOND.toDouble() / spanMs.toDouble()
+        val spanMs = finalElapsedMs - lastSecondMarkMs
+        // Avoid magnifying a short trailing slice into a distorted 1-second bucket; totals remain exact.
+        if (secondBucketCount > 0 && spanMs < MIN_FINAL_BUCKET_SPAN_MS) {
+            return
+        }
+        val safeSpanMs = spanMs.coerceAtLeast(1L)
+        val scale = MS_PER_SECOND.toDouble() / safeSpanMs.toDouble()
         appendSecondBucket(
             rps = (remainingReq.toDouble() * scale).roundToLong(),
             wireBytesPerSec = (remainingWireBytes.toDouble() * scale).roundToLong(),
@@ -327,7 +338,11 @@ internal class MetricsEngine(
         secondBucketCount++
     }
 
-    private fun computeDistribution(values: LongArray, count: Int): DistributionStats {
+    private fun computeDistribution(
+        values: LongArray,
+        count: Int,
+        timeWeightedAvg: Double?,
+    ): DistributionStats {
         if (count == 0) {
             return DistributionStats(0L, 0L, 0.0, 0.0, 0L, 0L, 0L, 0L)
         }
@@ -338,11 +353,11 @@ internal class MetricsEngine(
         for (value in sorted) {
             sum += value.toDouble()
         }
-        val avg = sum / count.toDouble()
+        val bucketMean = sum / count.toDouble()
 
         var varianceSum = 0.0
         for (value in sorted) {
-            val diff = value.toDouble() - avg
+            val diff = value.toDouble() - bucketMean
             varianceSum += diff * diff
         }
         val stdev = sqrt(varianceSum / count.toDouble())
@@ -350,7 +365,7 @@ internal class MetricsEngine(
         return DistributionStats(
             min = sorted[0],
             max = sorted[count - 1],
-            avg = avg,
+            avg = timeWeightedAvg ?: bucketMean,
             stdev = stdev,
             p01 = sorted[percentileIndex(count, 1.0)],
             p02p5 = sorted[percentileIndex(count, 2.5)],
@@ -361,5 +376,9 @@ internal class MetricsEngine(
 
     private fun percentileIndex(size: Int, percentile: Double): Int {
         return ((percentile / 100.0) * (size - 1)).toInt().coerceIn(0, size - 1)
+    }
+
+    private companion object {
+        const val MIN_FINAL_BUCKET_SPAN_MS = 500L
     }
 }

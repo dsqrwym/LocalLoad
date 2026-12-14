@@ -48,6 +48,7 @@ class LoadTestViewModel(
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
 
     private var activeSession: LoadTestSession? = null
+    private var activeRunSummary: String? = null
     private var stateCollectorJob: Job? = null
     private var metricsCollectorJob: Job? = null
     private var nextRowId: Long = 100L
@@ -70,11 +71,13 @@ class LoadTestViewModel(
                 .onSuccess { entries ->
                     _uiState.update { state ->
                         val active = state.activeReport ?: entries.firstOrNull()?.report
+                        val activeSummary = state.activeConfigSummary ?: entries.firstOrNull { it.report.id == active?.id }?.configSummary
                         val compareCurrent = state.compareCurrentReportId ?: entries.firstOrNull()?.report?.id
                         val baseline = state.baselineReportId ?: entries.getOrNull(1)?.report?.id
                         state.copy(
                             history = entries,
                             activeReport = active,
+                            activeConfigSummary = activeSummary,
                             compareCurrentReportId = compareCurrent,
                             baselineReportId = baseline,
                             activeDiff = computeDiff(entries, baseline, compareCurrent),
@@ -367,6 +370,7 @@ class LoadTestViewModel(
                 val session = sessionResult.value
                 cancelCollectors()
                 activeSession = session
+                activeRunSummary = formatConfigSummary(spec)
 
                 _uiState.update {
                     it.copy(
@@ -400,19 +404,27 @@ class LoadTestViewModel(
     private fun handleSessionState(state: SessionState) {
         if (state is SessionState.Completed) {
             val report = state.report
+            val runSummary = activeRunSummary
             cancelCollectors()
             activeSession = null
             // Expose the completed report immediately so the result table renders without waiting for disk I/O.
-            _uiState.update { it.copy(sessionState = state, activeReport = report) }
+            _uiState.update {
+                it.copy(
+                    sessionState = state,
+                    activeReport = report,
+                    activeConfigSummary = runSummary,
+                )
+            }
             scope.launch {
                 val currentHistory = _uiState.value.history
-                historyStore.appendReport(currentHistory, report)
+                historyStore.appendReport(currentHistory, report, configSummary = runSummary)
                     .onSuccess { updatedHistory ->
                         _uiState.update { current ->
                             val baselineId = current.baselineReportId
                             val currentId = report.id
                             current.copy(
                                 activeReport = report,
+                                activeConfigSummary = runSummary,
                                 history = updatedHistory,
                                 compareCurrentReportId = currentId,
                                 activeDiff = computeDiff(updatedHistory, baselineId, currentId),
@@ -423,6 +435,7 @@ class LoadTestViewModel(
                         _uiState.update {
                             it.copy(
                                 activeReport = report,
+                                activeConfigSummary = runSummary,
                                 banner = FeedbackBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message),
                             )
                         }
@@ -465,8 +478,14 @@ class LoadTestViewModel(
     }
 
     fun openHistoryReport(reportId: String) {
-        val report = _uiState.value.history.firstOrNull { it.report.id == reportId }?.report ?: return
-        _uiState.update { it.copy(activeReport = report, selectedTab = AppTab.REPORT) }
+        val entry = _uiState.value.history.firstOrNull { it.report.id == reportId } ?: return
+        _uiState.update {
+            it.copy(
+                activeReport = entry.report,
+                activeConfigSummary = entry.configSummary,
+                selectedTab = AppTab.REPORT,
+            )
+        }
     }
 
     fun setBaseline(reportId: String) {
@@ -918,6 +937,28 @@ class LoadTestViewModel(
         private fun formatCleanBound(value: Double): String {
             val asLong = value.toLong()
             return if (value == asLong.toDouble()) asLong.toString() else value.toString()
+        }
+
+        private fun formatConfigSummary(spec: LoadTestSpec): String = buildString {
+            when (val mode = spec.mode) {
+                is LoadMode.ClosedLoop -> append("Closed c=${mode.concurrency}")
+                is LoadMode.OpenLoop -> when (val rate = mode.rate) {
+                    is RateSpec.Constant -> append("Open ${formatCleanBound(rate.rps)} RPS (max c=${mode.maxConcurrency})")
+                    is RateSpec.Ramp -> append("Ramp ${formatCleanBound(rate.startRps)}→${formatCleanBound(rate.targetRps)} RPS (max c=${mode.maxConcurrency})")
+                    is RateSpec.Step -> append("Step ${rate.steps.size}x (max c=${mode.maxConcurrency})")
+                    is RateSpec.Composite -> append("Composite (max c=${mode.maxConcurrency})")
+                }
+            }
+            if (spec.http.pipeliningFactor > 1) {
+                append(" • p=${spec.http.pipeliningFactor}")
+            }
+            when (val stop = spec.stopCondition) {
+                is StopCondition.Duration -> append(" • ${stop.durationMs / 1_000L}s")
+                is StopCondition.TotalRequests -> append(" • ${stop.count} req")
+            }
+            if (spec.warmupMs > 0L) {
+                append(" • w=${spec.warmupMs / 1_000L}s")
+            }
         }
     }
 }

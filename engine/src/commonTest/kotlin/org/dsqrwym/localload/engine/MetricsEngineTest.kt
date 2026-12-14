@@ -85,13 +85,22 @@ class MetricsEngineTest {
             expectedIntervalNs = 1_000_000L,
         )
         // Value above 60s trackable bound should clamp safely without throwing.
-        engine.onError(
+        engine.onSuccess(
             latencyNs = 120_000_000_000L,
+            statusCode = 200,
+            bodyBytesRead = 10L,
+        )
+        // Errors must increment error totals without polluting HTTP response latency or Req/Sec.
+        engine.onError(
+            latencyNs = 50_000_000_000L,
             errorKind = RequestErrorKind.CONNECT_TIMEOUT,
         )
 
         val report = engine.buildReport(finalElapsedMs = 1_000L)
-        assertEquals(2L, report.totalRequests)
+        assertEquals(3L, report.totalRequests)
+        assertEquals(2L, report.successCount)
+        assertEquals(1L, report.errorCount)
+        assertEquals(2.0, report.rps.avg)
         assertEquals(1L, engine.overflowCount)
         assertTrue(report.coCorrected)
 

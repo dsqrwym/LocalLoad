@@ -40,7 +40,11 @@ kotlin {
 
     androidLibrary {
         namespace = "org.dsqrwym.localload.shared"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk {
+            version = release(libs.versions.android.compileSdk.get().toInt()) {
+                minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+            }
+        }
         minSdk = libs.versions.android.minSdk.get().toInt()
 
         compilerOptions {
@@ -69,6 +73,7 @@ kotlin {
             implementation(libs.kotlinx.datetime)
             implementation(libs.fluent)
             implementation(libs.fluent.icons.extended)
+            implementation(libs.koalaplot.core)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)

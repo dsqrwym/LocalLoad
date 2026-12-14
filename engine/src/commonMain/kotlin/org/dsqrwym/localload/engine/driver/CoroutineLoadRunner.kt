@@ -104,6 +104,11 @@ internal object CoroutineLoadRunner {
             }
         }
 
+        if (!hasWarmup && !stopSignal.isStopped) {
+            measurementMark = TimeSource.Monotonic.markNow()
+            onWarmupFinished()
+        }
+
         val runnerJob: Job = when (val mode = spec.spec.mode) {
             is LoadMode.ClosedLoop -> launch {
                 val workers = ArrayList<Job>(mode.concurrency)

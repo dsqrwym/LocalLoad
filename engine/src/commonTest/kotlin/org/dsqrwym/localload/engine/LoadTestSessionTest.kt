@@ -104,6 +104,7 @@ class LoadTestSessionTest {
                 onWarmupFinished: () -> Unit,
                 stopSignal: StopSignal,
             ) {
+                onWarmupFinished()
                 stopSignal.awaitStop()
             }
         }
@@ -138,6 +139,7 @@ class LoadTestSessionTest {
                 onWarmupFinished: () -> Unit,
                 stopSignal: StopSignal,
             ) {
+                onWarmupFinished()
                 while (!stopSignal.isStopped) {
                     sink.onError(latencyNs = 100_000L, errorKind = RequestErrorKind.CONNECTION_REFUSED)
                     delay(10L)

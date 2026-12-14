@@ -139,6 +139,7 @@ fun App(container: AppContainer) {
                                 liveMetrics = uiState.liveMetrics,
                                 chartPoints = uiState.liveChartPoints,
                                 activeReport = uiState.activeReport,
+                                activeConfigSummary = uiState.activeConfigSummary,
                                 presets = uiState.presets,
                                 compact = compact,
                                 callbacks = runnerCallbacks,
@@ -146,6 +147,7 @@ fun App(container: AppContainer) {
 
                             AppTab.REPORT -> ReportSection(
                                 report = uiState.activeReport,
+                                configSummary = uiState.activeConfigSummary,
                                 isBaseline = uiState.activeReport?.id != null &&
                                     uiState.activeReport?.id == uiState.baselineReportId,
                                 onSetBaseline = vm::setBaseline,

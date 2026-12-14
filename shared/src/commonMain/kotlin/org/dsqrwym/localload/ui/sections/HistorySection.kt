@@ -12,9 +12,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.AccentButton
@@ -22,6 +24,7 @@ import io.github.composefluent.component.Button
 import io.github.composefluent.component.Icon
 import io.github.composefluent.component.SubtleButton
 import io.github.composefluent.component.Text
+import io.github.composefluent.component.scrollbar
 import io.github.composefluent.icons.Icons
 import io.github.composefluent.icons.regular.ArrowDownload
 import io.github.composefluent.icons.regular.ArrowImport
@@ -90,8 +93,12 @@ fun HistorySection(
                 }
             }
         } else {
+            val listState = rememberLazyListState()
             LazyColumn(
-                modifier = Modifier.fillMaxSize(),
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .scrollbar(listState),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 items(history, key = { it.report.id }) { entry ->
@@ -106,7 +113,7 @@ fun HistorySection(
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Column(
-                                modifier = Modifier.weight(1f),
+                                modifier = Modifier.weight(1f).padding(end = 12.dp),
                                 verticalArrangement = Arrangement.spacedBy(4.dp),
                             ) {
                                 Row(
@@ -116,18 +123,26 @@ fun HistorySection(
                                     Text(
                                         text = "${r.method.name} ${r.url}",
                                         style = FluentTheme.typography.bodyStrong,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                        modifier = Modifier.weight(1f, fill = false),
                                     )
                                     if (isBaseline) {
                                         Text(
                                             text = stringResource(Res.string.hint_baseline_badge),
                                             style = FluentTheme.typography.caption,
                                             color = FluentTheme.colors.text.accent.primary,
+                                            maxLines = 1,
                                         )
                                     }
                                 }
                                 Text(
                                     text = buildString {
                                         append(HumanFormatter.formatTimestamp(entry.savedAtEpochMs))
+                                        if (!entry.configSummary.isNullOrBlank()) {
+                                            append(" • ")
+                                            append(entry.configSummary)
+                                        }
                                         if (!r.label.isNullOrBlank()) {
                                             append(" • ")
                                             append(r.label)
@@ -145,6 +160,8 @@ fun HistorySection(
                                     },
                                     style = FluentTheme.typography.caption,
                                     color = FluentTheme.colors.text.text.secondary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
                                 )
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {

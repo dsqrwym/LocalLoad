@@ -77,6 +77,9 @@
     <string name="tooltip_export_hgrm">导出完整 HdrHistogram 百分位日志（.hgrm）。</string>
     <string name="tooltip_export_csv">导出延迟百分位分布 CSV 文件。</string>
     <string name="tooltip_export_json">导出完整报告元数据与 V2 直方图 JSON。</string>
+    <string name="tooltip_quick_guide">测量口径说明与 autocannon 对齐提示</string>
+    <string name="guide_title">压测口径说明</string>
+    <string name="guide_body">闭环模式保持 N 个并发工作连接持续发压（等价 autocannon -c N -p P）；开放环模式按目标 RPS 调度并启用协调遗漏修正。Wire 字节统计含响应头与原始载荷（对齐 autocannon）；连接/超时错误仅计入错误总数，不会污染 HTTP 响应延迟直方图或 Req/Sec 吞吐。</string>
 
     <string name="field_url">目标 URL</string>
     <string name="field_url_placeholder">http://127.0.0.1:8080/api</string>

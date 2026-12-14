@@ -155,6 +155,11 @@ internal class NettyLoadDriver(
                 slot.start()
             }
 
+            if (!hasWarmup && !stopSignal.isStopped) {
+                measurementStartNs.set(System.nanoTime())
+                onWarmupFinished()
+            }
+
             if (spec.spec.mode is LoadMode.OpenLoop) {
                 val schedule = spec.spec.mode.rate.toSchedule()
                 val pacer = Thread(

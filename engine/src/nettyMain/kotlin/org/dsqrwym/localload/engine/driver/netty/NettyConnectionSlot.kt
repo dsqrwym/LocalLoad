@@ -306,7 +306,7 @@ internal class NettyConnectionSlot(
         ringTail = (ringTail + 1) % pipelineCapacity
         inFlightCount++
 
-        if (inFlightCount == 1 && timeoutFuture == null) {
+        if (timeoutFuture == null) {
             armTimeoutWatchdog(requestTimeoutNs)
         }
 
@@ -345,10 +345,6 @@ internal class NettyConnectionSlot(
             val startedDuringWarmup = startedDuringWarmupRing[ringHead]
             ringHead = (ringHead + 1) % pipelineCapacity
             inFlightCount--
-
-            if (inFlightCount == 0) {
-                cancelTimeoutWatchdog()
-            }
 
             val statusCode = currentStatusCode
             val bytesRead = currentBytesRead
@@ -655,11 +651,20 @@ internal class NettyConnectionSlot(
         timeoutFuture = eventLoop.schedule(
             {
                 timeoutFuture = null
-                if (shuttingDown || inFlightCount == 0) return@schedule
-                val elapsedNs = System.nanoTime() - startNsRing[ringHead]
+                if (shuttingDown || finished || stopSignal.isStopped) return@schedule
+                val channel = activeChannel
+                if (inFlightCount == 0) {
+                    // Keep one idle watchdog alive on active keep-alive channels to avoid per-request task allocation.
+                    if (channel != null && channel.isActive) {
+                        armTimeoutWatchdog(requestTimeoutNs)
+                    }
+                    return@schedule
+                }
+                val nowNs = System.nanoTime()
+                val elapsedNs = nowNs - startNsRing[ringHead]
                 if (elapsedNs >= requestTimeoutNs) {
-                    failInFlight(RequestErrorKind.REQUEST_TIMEOUT)
-                    activeChannel?.close()
+                    failExpiredInFlight(nowNs)
+                    channel?.close()
                 } else {
                     armTimeoutWatchdog((requestTimeoutNs - elapsedNs).coerceAtLeast(NS_PER_MILLISECOND))
                 }
@@ -667,6 +672,25 @@ internal class NettyConnectionSlot(
             delayNs.coerceAtLeast(NS_PER_MILLISECOND),
             TimeUnit.NANOSECONDS,
         )
+    }
+
+    private fun failExpiredInFlight(nowNs: Long) {
+        while (inFlightCount > 0) {
+            val startNs = startNsRing[ringHead]
+            val expected = expectedIntervalNsRing[ringHead]
+            val warmup = startedDuringWarmupRing[ringHead]
+            val elapsedNs = nowNs - startNs
+            ringHead = (ringHead + 1) % pipelineCapacity
+            inFlightCount--
+            // Do not fabricate REQUEST_TIMEOUT errors for younger pipelined siblings aborted by head-of-line close.
+            if (!warmup && elapsedNs >= requestTimeoutNs) {
+                sink.onError(elapsedNs, RequestErrorKind.REQUEST_TIMEOUT, expected)
+            }
+        }
+        currentStatusCode = 0
+        currentBytesRead = 0L
+        currentLocation = null
+        closeAfterResponse = false
     }
 
     private fun cancelTimeoutWatchdog() {

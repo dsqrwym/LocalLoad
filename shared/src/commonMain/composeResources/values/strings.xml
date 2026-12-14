@@ -77,6 +77,9 @@
     <string name="tooltip_export_hgrm">Export full HdrHistogram percentile log (.hgrm).</string>
     <string name="tooltip_export_csv">Export latency percentile distribution as CSV.</string>
     <string name="tooltip_export_json">Export full report metadata and V2 histogram payload as JSON.</string>
+    <string name="tooltip_quick_guide">Quick guide &amp; autocannon parity tips</string>
+    <string name="guide_title">Measurement Guide</string>
+    <string name="guide_body">Closed-Loop keeps N workers continuously firing requests (matches autocannon -c N -p P). Open-Loop dispatches at target RPS with Coordinated Omission correction. Wire bytes count raw HTTP headers + payload (aligned with autocannon); transport/timeout errors increment error counts only and never skew HTTP response latency or Req/Sec.</string>
 
     <string name="field_url">Target URL</string>
     <string name="field_url_placeholder">http://127.0.0.1:8080/api</string>

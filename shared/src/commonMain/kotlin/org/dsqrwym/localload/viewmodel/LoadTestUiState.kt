@@ -151,6 +151,7 @@ data class MainUiState(
     val liveMetrics: LiveMetricsSnapshot = LiveMetricsSnapshot.EMPTY,
     val liveChartPoints: List<LiveChartPoint> = emptyList(),
     val activeReport: LoadTestReport? = null,
+    val activeConfigSummary: String? = null,
     val history: List<HistoryEntry> = emptyList(),
     val presets: List<RequestPreset> = emptyList(),
     val baselineReportId: String? = null,
@@ -164,4 +165,16 @@ data class MainUiState(
             sessionState is SessionState.WarmingUp ||
             sessionState is SessionState.Running ||
             sessionState is SessionState.Stopping
+
+    val runSummaries: Map<String, String>
+        get() = buildMap {
+            for (entry in history) {
+                entry.configSummary?.takeIf { it.isNotBlank() }?.let { put(entry.report.id, it) }
+            }
+            val active = activeReport
+            val activeSummary = activeConfigSummary
+            if (active != null && !activeSummary.isNullOrBlank()) {
+                put(active.id, activeSummary)
+            }
+        }
 }

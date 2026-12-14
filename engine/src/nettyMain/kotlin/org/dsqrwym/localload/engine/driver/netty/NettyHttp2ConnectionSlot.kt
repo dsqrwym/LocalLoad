@@ -390,7 +390,7 @@ internal class NettyHttp2ConnectionSlot(
         state.bytesRead = 0L
         activeStreams.put(streamId, state)
 
-        if (activeStreams.size == 1 && timeoutFuture == null) {
+        if (timeoutFuture == null) {
             armTimeoutWatchdog(requestTimeoutNs)
         }
 
@@ -431,9 +431,6 @@ internal class NettyHttp2ConnectionSlot(
     }
 
     private fun afterH2StreamFinished(ctx: ChannelHandlerContext) {
-        if (activeStreams.isEmpty()) {
-            cancelTimeoutWatchdog()
-        }
         if (goAwayReceived) {
             if (activeStreams.isEmpty()) {
                 ctx.close()
@@ -529,7 +526,7 @@ internal class NettyHttp2ConnectionSlot(
         h1WarmupRing[h1Tail] = startedDuringWarmup
         h1Tail = (h1Tail + 1) % h1Capacity
         h1InFlight++
-        if (h1InFlight == 1 && timeoutFuture == null) {
+        if (timeoutFuture == null) {
             armTimeoutWatchdog(requestTimeoutNs)
         }
         channel.write(http1RequestTemplate.retainedDuplicate(), channel.voidPromise())
@@ -559,9 +556,6 @@ internal class NettyHttp2ConnectionSlot(
             val warmup = h1WarmupRing[h1Head]
             h1Head = (h1Head + 1) % h1Capacity
             h1InFlight--
-            if (h1InFlight == 0) {
-                cancelTimeoutWatchdog()
-            }
             val statusCode = h1Status
             val bytesRead = h1Bytes
             val shouldClose = h1CloseAfter
@@ -637,20 +631,41 @@ internal class NettyHttp2ConnectionSlot(
         timeoutFuture = eventLoop.schedule(
             {
                 timeoutFuture = null
-                if (shuttingDown) return@schedule
+                if (shuttingDown || finished || stopSignal.isStopped) return@schedule
+                val channel = activeChannel
                 val nowNs = System.nanoTime()
                 if (usingHttp1Fallback) {
-                    if (h1InFlight == 0) return@schedule
+                    if (h1InFlight == 0) {
+                        if (channel != null && channel.isActive) {
+                            armTimeoutWatchdog(requestTimeoutNs)
+                        }
+                        return@schedule
+                    }
                     val elapsedNs = nowNs - h1StartNsRing[h1Head]
                     if (elapsedNs >= requestTimeoutNs) {
-                        failAllH1(RequestErrorKind.REQUEST_TIMEOUT)
-                        activeChannel?.close()
+                        while (h1InFlight > 0) {
+                            val startNs = h1StartNsRing[h1Head]
+                            val expected = h1ExpectedRing[h1Head]
+                            val warmup = h1WarmupRing[h1Head]
+                            val ageNs = nowNs - startNs
+                            h1Head = (h1Head + 1) % h1Capacity
+                            h1InFlight--
+                            if (!warmup && ageNs >= requestTimeoutNs) {
+                                sink.onError(ageNs, RequestErrorKind.REQUEST_TIMEOUT, expected)
+                            }
+                        }
+                        channel?.close()
                     } else {
                         armTimeoutWatchdog((requestTimeoutNs - elapsedNs).coerceAtLeast(NS_PER_MILLISECOND))
                     }
                     return@schedule
                 }
-                if (activeStreams.isEmpty()) return@schedule
+                if (activeStreams.isEmpty()) {
+                    if (channel != null && channel.isActive) {
+                        armTimeoutWatchdog(requestTimeoutNs)
+                    }
+                    return@schedule
+                }
                 var oldestElapsedNs = 0L
                 val iter = activeStreams.entries().iterator()
                 var anyExpired = false
@@ -665,8 +680,17 @@ internal class NettyHttp2ConnectionSlot(
                     }
                 }
                 if (anyExpired) {
-                    failAllH2Streams(RequestErrorKind.REQUEST_TIMEOUT)
-                    activeChannel?.close()
+                    val releaseIter = activeStreams.entries().iterator()
+                    while (releaseIter.hasNext()) {
+                        val state = releaseIter.next().value()
+                        val ageNs = nowNs - state.startNs
+                        if (!state.startedDuringWarmup && ageNs >= requestTimeoutNs) {
+                            sink.onError(ageNs, RequestErrorKind.REQUEST_TIMEOUT, state.expectedIntervalNs)
+                        }
+                        releaseStreamState(state)
+                    }
+                    activeStreams.clear()
+                    channel?.close()
                 } else {
                     armTimeoutWatchdog((requestTimeoutNs - oldestElapsedNs).coerceAtLeast(NS_PER_MILLISECOND))
                 }

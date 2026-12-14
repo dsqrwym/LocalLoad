@@ -25,6 +25,7 @@ import io.github.composefluent.component.MenuFlyoutItem
 import io.github.composefluent.component.SegmentedButton
 import io.github.composefluent.component.SegmentedControl
 import io.github.composefluent.component.SubtleButton
+import io.github.composefluent.component.TeachingTipContainer
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.TooltipBox
 import io.github.composefluent.icons.Icons
@@ -41,6 +42,8 @@ import io.github.composefluent.icons.regular.WeatherSunny
 import org.dsqrwym.localload.shared.resources.Res
 import org.dsqrwym.localload.shared.resources.app_subtitle
 import org.dsqrwym.localload.shared.resources.app_title
+import org.dsqrwym.localload.shared.resources.guide_body
+import org.dsqrwym.localload.shared.resources.guide_title
 import org.dsqrwym.localload.shared.resources.hint_engine_prefix
 import org.dsqrwym.localload.shared.resources.language_en
 import org.dsqrwym.localload.shared.resources.language_es
@@ -56,6 +59,7 @@ import org.dsqrwym.localload.shared.resources.theme_label
 import org.dsqrwym.localload.shared.resources.theme_light
 import org.dsqrwym.localload.shared.resources.theme_system
 import org.dsqrwym.localload.shared.resources.tooltip_language
+import org.dsqrwym.localload.shared.resources.tooltip_quick_guide
 import org.dsqrwym.localload.shared.resources.tooltip_theme
 import org.dsqrwym.localload.storage.AppLanguage
 import org.dsqrwym.localload.storage.AppThemeMode
@@ -196,6 +200,35 @@ private fun IconPreferenceButtons(
         horizontalArrangement = Arrangement.spacedBy(4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
+        TeachingTipContainer(
+            teachingTip = {
+                TeachingTip(
+                    title = { Text(stringResource(Res.string.guide_title)) },
+                    icon = { Icon(Icons.Regular.Info, contentDescription = null, modifier = Modifier.size(18.dp)) },
+                    placement = FlyoutPlacement.BottomAlignedEnd,
+                    dismissOnClickOutside = true,
+                ) {
+                    Text(
+                        text = stringResource(Res.string.guide_body),
+                        style = FluentTheme.typography.body,
+                    )
+                }
+            },
+        ) {
+            FluentTooltip(text = stringResource(Res.string.tooltip_quick_guide)) {
+                SubtleButton(
+                    onClick = { isTeachingTipVisible = !isTeachingTipVisible },
+                    iconOnly = true,
+                ) {
+                    Icon(
+                        imageVector = Icons.Regular.Info,
+                        contentDescription = stringResource(Res.string.tooltip_quick_guide),
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+
         MenuFlyoutContainer(
             placement = FlyoutPlacement.BottomAlignedEnd,
             flyout = {

@@ -1,5 +1,6 @@
 package org.dsqrwym.localload.ui.sections
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -27,6 +28,7 @@ import io.github.composefluent.component.AccentButton
 import io.github.composefluent.component.Button
 import io.github.composefluent.component.Icon
 import io.github.composefluent.component.Text
+import io.github.composefluent.component.scrollbar
 import io.github.composefluent.icons.Icons
 import io.github.composefluent.icons.regular.ArrowDownload
 import io.github.composefluent.icons.regular.BranchCompare
@@ -90,6 +92,7 @@ import org.jetbrains.compose.resources.stringResource
 @Composable
 fun ReportSection(
     report: LoadTestReport?,
+    configSummary: String?,
     isBaseline: Boolean,
     onSetBaseline: (String) -> Unit,
     onCompare: (String) -> Unit,
@@ -117,10 +120,17 @@ fun ReportSection(
         ReportExporter.toAutocannonText(report)
     }
 
+    val pageScroll = rememberScrollState()
+    val actionsScroll = rememberScrollState()
+    val latencyScroll = rememberScrollState()
+    val throughputScroll = rememberScrollState()
+    val rawScroll = rememberScrollState()
+
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .scrollbar(pageScroll, Orientation.Vertical)
+            .verticalScroll(pageScroll)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -146,6 +156,10 @@ fun ReportSection(
                             append(report.httpVersionUsed.name)
                             append(" • ")
                             append(HumanFormatter.formatTimestamp(report.startedAtEpochMs))
+                            if (!configSummary.isNullOrBlank()) {
+                                append(" • ")
+                                append(configSummary)
+                            }
                             if (!report.label.isNullOrBlank()) {
                                 append(" • ")
                                 append(report.label)
@@ -173,7 +187,11 @@ fun ReportSection(
                     )
                 }
                 Row(
-                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scrollbar(actionsScroll, Orientation.Horizontal)
+                        .horizontalScroll(actionsScroll)
+                        .padding(bottom = 6.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     FluentTooltip(text = stringResource(Res.string.tooltip_set_baseline)) {
@@ -218,47 +236,57 @@ fun ReportSection(
             }
         }
 
-        // Summary KPI row
-        Row(
+        // Summary KPI grid (2 rows of 3 tiles so 920dp windows never crush values)
+        Column(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            KpiTile(
-                label = stringResource(Res.string.kpi_avg_rps),
-                value = HumanFormatter.formatRps(report.rps.avg),
-                modifier = Modifier.weight(1f),
-            )
-            KpiTile(
-                label = stringResource(Res.string.kpi_total_requests),
-                value = HumanFormatter.formatCount(report.totalRequests),
-                modifier = Modifier.weight(1f),
-            )
-            KpiTile(
-                label = stringResource(Res.string.kpi_duration),
-                value = HumanFormatter.formatDurationMs(report.elapsedMs),
-                modifier = Modifier.weight(1f),
-            )
-            KpiTile(
-                label = stringResource(Res.string.kpi_wire_read),
-                value = HumanFormatter.formatBytes(report.totalWireBytesRead?.toDouble()),
-                subtitle = if (report.totalWireBytesRead == null) stringResource(Res.string.hint_wire_unsupported) else null,
-                tooltip = stringResource(Res.string.tooltip_wire_bytes),
-                modifier = Modifier.weight(1f),
-            )
-            KpiTile(
-                label = stringResource(Res.string.kpi_body_read),
-                value = HumanFormatter.formatBytes(report.totalBodyBytesRead.toDouble()),
-                tooltip = stringResource(Res.string.tooltip_body_bytes),
-                modifier = Modifier.weight(1f),
-            )
-            KpiTile(
-                label = stringResource(Res.string.kpi_error_rate),
-                value = HumanFormatter.formatPercent(report.errorRate),
-                modifier = Modifier.weight(1f),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                KpiTile(
+                    label = stringResource(Res.string.kpi_avg_rps),
+                    value = HumanFormatter.formatRps(report.rps.avg),
+                    modifier = Modifier.weight(1f),
+                )
+                KpiTile(
+                    label = stringResource(Res.string.kpi_total_requests),
+                    value = HumanFormatter.formatCount(report.totalRequests),
+                    modifier = Modifier.weight(1f),
+                )
+                KpiTile(
+                    label = stringResource(Res.string.kpi_duration),
+                    value = HumanFormatter.formatDurationMs(report.elapsedMs),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp),
+            ) {
+                KpiTile(
+                    label = stringResource(Res.string.kpi_wire_read),
+                    value = HumanFormatter.formatBytes(report.totalWireBytesRead?.toDouble()),
+                    subtitle = if (report.totalWireBytesRead == null) stringResource(Res.string.hint_wire_unsupported) else null,
+                    tooltip = stringResource(Res.string.tooltip_wire_bytes),
+                    modifier = Modifier.weight(1f),
+                )
+                KpiTile(
+                    label = stringResource(Res.string.kpi_body_read),
+                    value = HumanFormatter.formatBytes(report.totalBodyBytesRead.toDouble()),
+                    tooltip = stringResource(Res.string.tooltip_body_bytes),
+                    modifier = Modifier.weight(1f),
+                )
+                KpiTile(
+                    label = stringResource(Res.string.kpi_error_rate),
+                    value = HumanFormatter.formatPercent(report.errorRate),
+                    modifier = Modifier.weight(1f),
+                )
+            }
         }
 
-        // Latency Percentile Table (horizontally scrollable with min width)
+        // Latency Percentile Table (horizontally scrollable with min width & Fluent scrollbar)
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(16.dp),
@@ -267,7 +295,11 @@ fun ReportSection(
                 Text(stringResource(Res.string.section_latency_percentiles), style = FluentTheme.typography.bodyStrong)
                 val l = report.latency
                 Column(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scrollbar(latencyScroll, Orientation.Horizontal)
+                        .horizontalScroll(latencyScroll)
+                        .padding(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(modifier = Modifier.widthIn(min = 760.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -311,7 +343,11 @@ fun ReportSection(
             ) {
                 Text(stringResource(Res.string.section_throughput_distribution), style = FluentTheme.typography.bodyStrong)
                 Column(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scrollbar(throughputScroll, Orientation.Horizontal)
+                        .horizontalScroll(throughputScroll)
+                        .padding(bottom = 8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     Column(modifier = Modifier.widthIn(min = 720.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -423,7 +459,13 @@ fun ReportSection(
                     }
                 }
                 FluentDivider()
-                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scrollbar(rawScroll, Orientation.Horizontal)
+                        .horizontalScroll(rawScroll)
+                        .padding(bottom = 10.dp),
+                ) {
                     SelectionContainer {
                         Text(
                             text = rawSummary,

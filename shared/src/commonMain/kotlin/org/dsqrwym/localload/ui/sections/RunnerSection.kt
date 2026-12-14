@@ -1,7 +1,9 @@
 package org.dsqrwym.localload.ui.sections
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -22,6 +24,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.AccentButton
@@ -38,6 +41,7 @@ import io.github.composefluent.component.SubtleButton
 import io.github.composefluent.component.Switcher
 import io.github.composefluent.component.Text
 import io.github.composefluent.component.TextField
+import io.github.composefluent.component.scrollbar
 import io.github.composefluent.icons.Icons
 import io.github.composefluent.icons.regular.Add
 import io.github.composefluent.icons.regular.Bookmark
@@ -221,31 +225,38 @@ fun RunnerSection(
     liveMetrics: LiveMetricsSnapshot,
     chartPoints: List<LiveChartPoint>,
     activeReport: LoadTestReport?,
+    activeConfigSummary: String?,
     presets: List<RequestPreset>,
     compact: Boolean,
     callbacks: RunnerCallbacks,
 ) {
     if (compact) {
+        val scrollState = rememberScrollState()
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .verticalScroll(rememberScrollState())
+                .scrollbar(scrollState, Orientation.Vertical)
+                .verticalScroll(scrollState)
                 .padding(12.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp),
         ) {
             ConfigColumn(form, capabilities, isRunning, presets, callbacks)
             LiveColumn(
+                form = form,
                 capabilities = capabilities,
                 sessionState = sessionState,
                 isRunning = isRunning,
                 liveMetrics = liveMetrics,
                 chartPoints = chartPoints,
                 activeReport = activeReport,
+                activeConfigSummary = activeConfigSummary,
                 onCopySummary = callbacks.onCopySummary,
                 onViewFullReport = callbacks.onViewFullReport,
             )
         }
     } else {
+        val leftScroll = rememberScrollState()
+        val rightScroll = rememberScrollState()
         Row(
             modifier = Modifier
                 .fillMaxSize()
@@ -255,7 +266,8 @@ fun RunnerSection(
             Column(
                 modifier = Modifier
                     .weight(0.44f)
-                    .verticalScroll(rememberScrollState()),
+                    .scrollbar(leftScroll, Orientation.Vertical)
+                    .verticalScroll(leftScroll),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ConfigColumn(form, capabilities, isRunning, presets, callbacks)
@@ -263,16 +275,19 @@ fun RunnerSection(
             Column(
                 modifier = Modifier
                     .weight(0.56f)
-                    .verticalScroll(rememberScrollState()),
+                    .scrollbar(rightScroll, Orientation.Vertical)
+                    .verticalScroll(rightScroll),
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 LiveColumn(
+                    form = form,
                     capabilities = capabilities,
                     sessionState = sessionState,
                     isRunning = isRunning,
                     liveMetrics = liveMetrics,
                     chartPoints = chartPoints,
                     activeReport = activeReport,
+                    activeConfigSummary = activeConfigSummary,
                     onCopySummary = callbacks.onCopySummary,
                     onViewFullReport = callbacks.onViewFullReport,
                 )
@@ -329,15 +344,17 @@ private fun ConfigColumn(
                 verticalAlignment = Alignment.Bottom,
             ) {
                 ComboBox(
-                    header = stringResource(Res.string.field_method),
-                    items = HttpMethod.entries.map { it.name },
+                    items = HttpMethod.entries,
                     selected = form.method.ordinal,
                     disabled = isRunning,
-                    onSelectionChange = { idx, _ ->
-                        callbacks.onMethodChange(HttpMethod.entries[idx])
+                    header = { Text(stringResource(Res.string.field_method)) },
+                    onSelectionChange = { _, method ->
+                        callbacks.onMethodChange(method)
                     },
                     modifier = Modifier.width(120.dp),
-                )
+                ) { _, method ->
+                    Text(method.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 TextField(
                     value = form.url,
                     onValueChange = callbacks.onUrlChange,
@@ -491,7 +508,7 @@ private fun ConfigColumn(
                         onCheckedChanged = { callbacks.onModeChange(LoadModeOption.CLOSED_LOOP) },
                         enabled = !isRunning,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(Res.string.mode_closed_loop)) }
+                    ) { Text(stringResource(Res.string.mode_closed_loop), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 FluentTooltip(
                     text = stringResource(Res.string.tooltip_mode_constant),
@@ -502,7 +519,7 @@ private fun ConfigColumn(
                         onCheckedChanged = { callbacks.onModeChange(LoadModeOption.OPEN_CONSTANT) },
                         enabled = !isRunning,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(Res.string.mode_open_constant)) }
+                    ) { Text(stringResource(Res.string.mode_open_constant), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 FluentTooltip(
                     text = stringResource(Res.string.tooltip_mode_ramp),
@@ -513,7 +530,7 @@ private fun ConfigColumn(
                         onCheckedChanged = { callbacks.onModeChange(LoadModeOption.OPEN_RAMP) },
                         enabled = !isRunning,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(Res.string.mode_open_ramp)) }
+                    ) { Text(stringResource(Res.string.mode_open_ramp), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
                 FluentTooltip(
                     text = stringResource(Res.string.tooltip_mode_step),
@@ -524,7 +541,7 @@ private fun ConfigColumn(
                         onCheckedChanged = { callbacks.onModeChange(LoadModeOption.OPEN_STEP) },
                         enabled = !isRunning,
                         modifier = Modifier.fillMaxWidth(),
-                    ) { Text(stringResource(Res.string.mode_open_step)) }
+                    ) { Text(stringResource(Res.string.mode_open_step), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 }
             }
 
@@ -684,13 +701,13 @@ private fun ConfigColumn(
                     onCheckedChanged = { callbacks.onStopOptionChange(StopConditionOption.DURATION) },
                     enabled = !isRunning,
                     modifier = Modifier.weight(1f),
-                ) { Text(stringResource(Res.string.stop_duration)) }
+                ) { Text(stringResource(Res.string.stop_duration), maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 SegmentedButton(
                     checked = form.stopOption == StopConditionOption.TOTAL_REQUESTS,
                     onCheckedChanged = { callbacks.onStopOptionChange(StopConditionOption.TOTAL_REQUESTS) },
                     enabled = !isRunning,
                     modifier = Modifier.weight(1f),
-                ) { Text(stringResource(Res.string.stop_requests)) }
+                ) { Text(stringResource(Res.string.stop_requests), maxLines = 1, overflow = TextOverflow.Ellipsis) }
             }
 
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -748,13 +765,15 @@ private fun ConfigColumn(
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
             ComboBox(
-                header = stringResource(Res.string.field_http_version),
-                items = HttpVersion.entries.map { it.name },
+                items = HttpVersion.entries,
                 selected = form.httpVersion.ordinal,
                 disabled = isRunning || !capabilities.supportsHttpVersionSelection,
-                onSelectionChange = { idx, _ -> callbacks.onHttpVersionChange(HttpVersion.entries[idx]) },
+                header = { Text(stringResource(Res.string.field_http_version)) },
+                onSelectionChange = { _, version -> callbacks.onHttpVersionChange(version) },
                 modifier = Modifier.fillMaxWidth(),
-            )
+            ) { _, version ->
+                Text(version.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
             if (!capabilities.supportsHttpVersionSelection) {
                 UnsupportedHint()
             }
@@ -895,12 +914,14 @@ private fun ConfigColumn(
                 )
             } else {
                 ComboBox(
-                    header = stringResource(Res.string.field_select_preset),
-                    items = presets.map { it.name },
+                    items = presets,
                     selected = selectedPresetIdx?.coerceIn(0, presets.lastIndex),
+                    header = { Text(stringResource(Res.string.field_select_preset)) },
                     onSelectionChange = { idx, _ -> selectedPresetIdx = idx },
                     modifier = Modifier.fillMaxWidth(),
-                )
+                ) { _, preset ->
+                    Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val chosen = selectedPresetIdx?.let { presets.getOrNull(it) }
                     Button(
@@ -923,12 +944,14 @@ private fun ConfigColumn(
 
 @Composable
 private fun LiveColumn(
+    form: LoadTestFormState,
     capabilities: EngineCapabilities,
     sessionState: SessionState,
     isRunning: Boolean,
     liveMetrics: LiveMetricsSnapshot,
     chartPoints: List<LiveChartPoint>,
     activeReport: LoadTestReport?,
+    activeConfigSummary: String?,
     onCopySummary: (String) -> Unit,
     onViewFullReport: () -> Unit,
 ) {
@@ -958,9 +981,28 @@ private fun LiveColumn(
                 )
             }
             if (isRunning) {
-                if (sessionState is SessionState.WarmingUp && sessionState.totalWarmupMs > 0L) {
+                val progress: Float? = when (sessionState) {
+                    is SessionState.WarmingUp -> if (sessionState.totalWarmupMs > 0L) {
+                        (sessionState.elapsedMs.toFloat() / sessionState.totalWarmupMs.toFloat()).coerceIn(0f, 1f)
+                    } else {
+                        null
+                    }
+                    is SessionState.Running -> when (form.stopOption) {
+                        StopConditionOption.DURATION -> {
+                            val targetMs = (form.durationSecText.toLongOrNull() ?: 10L).coerceAtLeast(1L) * 1_000f
+                            (liveMetrics.elapsedMs.toFloat() / targetMs).coerceIn(0f, 1f)
+                        }
+                        StopConditionOption.TOTAL_REQUESTS -> {
+                            val targetCount = (form.totalRequestsText.toLongOrNull() ?: 1_000L).coerceAtLeast(1L).toFloat()
+                            (liveMetrics.totalRequests.toFloat() / targetCount).coerceIn(0f, 1f)
+                        }
+                    }
+                    else -> null
+                }
+                // Use determinate ProgressBar while Running to avoid 144fps animation competing with Netty workers.
+                if (progress != null) {
                     ProgressBar(
-                        progress = (sessionState.elapsedMs.toFloat() / sessionState.totalWarmupMs.toFloat()).coerceIn(0f, 1f),
+                        progress = progress,
                         modifier = Modifier.fillMaxWidth(),
                     )
                 } else {
@@ -1061,6 +1103,7 @@ private fun LiveColumn(
         val summaryText = remember(activeReport.id, activeReport.histogramV2Base64) {
             ReportExporter.toAutocannonText(activeReport)
         }
+        val resultScroll = rememberScrollState()
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
                 modifier = Modifier.padding(14.dp),
@@ -1071,10 +1114,21 @@ private fun LiveColumn(
                     horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text(
-                        text = stringResource(Res.string.section_last_result),
-                        style = FluentTheme.typography.bodyStrong,
-                    )
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = stringResource(Res.string.section_last_result),
+                            style = FluentTheme.typography.bodyStrong,
+                        )
+                        if (!activeConfigSummary.isNullOrBlank()) {
+                            Text(
+                                text = activeConfigSummary,
+                                style = FluentTheme.typography.caption,
+                                color = FluentTheme.colors.text.text.secondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
                     Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                         FluentTooltip(text = stringResource(Res.string.tooltip_copy_summary)) {
                             Button(onClick = { onCopySummary(summaryText) }) {
@@ -1091,7 +1145,13 @@ private fun LiveColumn(
                     }
                 }
                 FluentDivider()
-                Row(modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .scrollbar(resultScroll, Orientation.Horizontal)
+                        .horizontalScroll(resultScroll)
+                        .padding(bottom = 10.dp),
+                ) {
                     SelectionContainer {
                         Text(
                             text = summaryText,

@@ -76,7 +76,7 @@ public class LoadTestSession private constructor(
     private val stopSignal = StopSignal()
     private val started = AtomicBoolean(false)
     private val userCancelled = AtomicBoolean(false)
-    private val warmupFinishedFlag = AtomicBoolean(spec.warmupMs == 0L)
+    private val warmupFinishedFlag = AtomicBoolean(false)
 
     private val _state = MutableStateFlow<SessionState>(SessionState.Idle)
     public val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -121,6 +121,13 @@ public class LoadTestSession private constructor(
         var samplerJob: Job? = null
         val durationTriggered = AtomicBoolean(false)
         val thresholdTriggered = AtomicBoolean(false)
+        val stopElapsedMs = AtomicLong(-1L)
+
+        fun markMeasurementStopped() {
+            measurementStartMark?.let { mark ->
+                stopElapsedMs.compareAndSet(expectedValue = -1L, newValue = mark.elapsedNow().inWholeMilliseconds)
+            }
+        }
 
         fun startMeasurementPhase() {
             if (measurementStartMark != null) return
@@ -133,6 +140,7 @@ public class LoadTestSession private constructor(
             if (stopCondition is StopCondition.Duration && durationTimerJob == null) {
                 durationTimerJob = scope.launch {
                     delay(stopCondition.durationMs)
+                    markMeasurementStopped()
                     durationTriggered.store(true)
                     stopSignal.requestStop()
                 }
@@ -149,7 +157,8 @@ public class LoadTestSession private constructor(
             if (spec.warmupMs > 0L) {
                 _state.value = SessionState.WarmingUp(elapsedMs = 0L, totalWarmupMs = spec.warmupMs)
             } else {
-                startMeasurementPhase()
+                // Keep Preparing until the driver finishes EventLoop/SSL/template init and calls onWarmupFinished().
+                _state.value = SessionState.Preparing
             }
 
             samplerJob = scope.launch {
@@ -159,11 +168,13 @@ public class LoadTestSession private constructor(
 
                     val measureMark = measurementStartMark
                     if (measureMark == null) {
-                        val warmupElapsed = sessionStartMark.elapsedNow().inWholeMilliseconds
-                        _state.value = SessionState.WarmingUp(
-                            elapsedMs = warmupElapsed.coerceAtMost(spec.warmupMs),
-                            totalWarmupMs = spec.warmupMs,
-                        )
+                        if (spec.warmupMs > 0L) {
+                            val warmupElapsed = sessionStartMark.elapsedNow().inWholeMilliseconds
+                            _state.value = SessionState.WarmingUp(
+                                elapsedMs = warmupElapsed.coerceAtMost(spec.warmupMs),
+                                totalWarmupMs = spec.warmupMs,
+                            )
+                        }
                     } else {
                         val elapsedMs = measureMark.elapsedNow().inWholeMilliseconds
                         val snapshot = metrics.sample(elapsedMs)
@@ -174,6 +185,7 @@ public class LoadTestSession private constructor(
                             snapshot.totalRequests > 0L &&
                             snapshot.errorRate > spec.thresholds.maxErrorRate
                         ) {
+                            markMeasurementStopped()
                             thresholdTriggered.store(true)
                             stopSignal.requestStop()
                         }
@@ -187,20 +199,37 @@ public class LoadTestSession private constructor(
                 onWarmupFinished = onWarmupFinished,
                 stopSignal = stopSignal,
             )
+            markMeasurementStopped()
 
             samplerJob.cancel()
             durationTimerJob?.cancel()
 
             _state.value = SessionState.Stopping
-            val finalElapsedMs = measurementStartMark?.elapsedNow()?.inWholeMilliseconds ?: 0L
-            val finalSnapshot = metrics.sample(finalElapsedMs)
-            _liveMetrics.value = finalSnapshot
+            val finalElapsedMs = stopElapsedMs.load().takeIf { it >= 0L }
+                ?: (measurementStartMark?.elapsedNow()?.inWholeMilliseconds ?: 0L)
 
             val isCancelled = userCancelled.load() && !durationTriggered.load() && !thresholdTriggered.load()
             if (isCancelled) {
                 _state.value = SessionState.Cancelled
             } else {
-                _state.value = SessionState.Completed(metrics.buildReport(finalElapsedMs))
+                val report = metrics.buildReport(finalElapsedMs)
+                _liveMetrics.value = LiveMetricsSnapshot(
+                    elapsedMs = report.elapsedMs,
+                    totalRequests = report.totalRequests,
+                    successCount = report.successCount,
+                    errorCount = report.errorCount,
+                    totalWireBytesRead = report.totalWireBytesRead,
+                    totalBodyBytesRead = report.totalBodyBytesRead,
+                    currentRps = report.rps.avg,
+                    currentWireBytesPerSec = report.wireBytesPerSec?.avg,
+                    currentBodyBytesPerSec = report.bodyBytesPerSec.avg,
+                    errorRate = report.errorRate,
+                    avgLatencyNs = report.latency.avgNs,
+                    p50LatencyNs = report.latency.p50Ns,
+                    p95LatencyNs = report.latency.p95Ns,
+                    p99LatencyNs = report.latency.p99Ns,
+                )
+                _state.value = SessionState.Completed(report)
             }
         } catch (e: CancellationException) {
             _state.value = SessionState.Cancelled

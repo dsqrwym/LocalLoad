@@ -23,9 +23,10 @@ class HistoryStore(
     suspend fun appendReport(
         current: List<HistoryEntry>,
         report: LoadTestReport,
+        configSummary: String? = null,
     ): Result<List<HistoryEntry>> {
         val updated = buildList {
-            add(HistoryEntry(report = report, savedAtEpochMs = clockEpochMs()))
+            add(HistoryEntry(report = report, savedAtEpochMs = clockEpochMs(), configSummary = configSummary))
             current.filterTo(this) { it.report.id != report.id }
         }.take(MAX_HISTORY_ENTRIES)
         return saveHistory(updated).map { updated }

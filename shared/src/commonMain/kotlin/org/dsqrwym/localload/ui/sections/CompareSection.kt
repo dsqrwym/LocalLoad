@@ -1,5 +1,6 @@
 package org.dsqrwym.localload.ui.sections
 
+import androidx.compose.foundation.gestures.Orientation
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -15,10 +16,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.ComboBox
 import io.github.composefluent.component.Text
+import io.github.composefluent.component.scrollbar
 import io.github.composefluent.surface.Card
 import org.dsqrwym.localload.engine.metrics.MetricDelta
 import org.dsqrwym.localload.engine.metrics.ReportDiff
@@ -57,9 +60,11 @@ fun CompareSection(
     onSelectBaseline: (String) -> Unit,
     onSelectCurrent: (String) -> Unit,
 ) {
+    val pageScroll = rememberScrollState()
+    val diffScroll = rememberScrollState()
     val labels = history.map { entry ->
         val r = entry.report
-        val tag = r.label?.takeIf { it.isNotBlank() } ?: r.method.name
+        val tag = r.label?.takeIf { it.isNotBlank() } ?: entry.configSummary?.takeIf { it.isNotBlank() } ?: r.method.name
         "$tag • ${HumanFormatter.formatRps(r.rps.avg)} RPS • ${HumanFormatter.formatTimestamp(entry.savedAtEpochMs)}"
     }
     val baseIdx = history.indexOfFirst { it.report.id == baselineId }.takeIf { it >= 0 }
@@ -71,7 +76,8 @@ fun CompareSection(
     Column(
         modifier = Modifier
             .fillMaxSize()
-            .verticalScroll(rememberScrollState())
+            .scrollbar(pageScroll, Orientation.Vertical)
+            .verticalScroll(pageScroll)
             .padding(horizontal = 20.dp, vertical = 14.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
@@ -81,21 +87,25 @@ fun CompareSection(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 ComboBox(
-                    header = stringResource(Res.string.field_baseline),
                     items = labels,
                     selected = baseIdx,
                     disabled = history.isEmpty(),
+                    header = { Text(stringResource(Res.string.field_baseline)) },
                     onSelectionChange = { idx, _ -> onSelectBaseline(history[idx].report.id) },
                     modifier = Modifier.weight(1f),
-                )
+                ) { _, item ->
+                    Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
                 ComboBox(
-                    header = stringResource(Res.string.field_current),
                     items = labels,
                     selected = currIdx,
                     disabled = history.isEmpty(),
+                    header = { Text(stringResource(Res.string.field_current)) },
                     onSelectionChange = { idx, _ -> onSelectCurrent(history[idx].report.id) },
                     modifier = Modifier.weight(1f),
-                )
+                ) { _, item ->
+                    Text(item, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
 
@@ -118,7 +128,11 @@ fun CompareSection(
 
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
-                modifier = Modifier.padding(16.dp).horizontalScroll(rememberScrollState()),
+                modifier = Modifier
+                    .padding(16.dp)
+                    .scrollbar(diffScroll, Orientation.Horizontal)
+                    .horizontalScroll(diffScroll)
+                    .padding(bottom = 8.dp),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 Column(modifier = Modifier.widthIn(min = 560.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {

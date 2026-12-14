@@ -27,12 +27,12 @@ jobs:
           java-version: '21'
           distribution: 'temurin'
 
-      - name: Install Android SDK Platform 36
+      - name: Accept Android SDK Licenses and Install Platform 37.2
         run: |
           SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
           SDKMANAGER="$SDK_ROOT/cmdline-tools/latest/bin/sdkmanager"
           yes | "$SDKMANAGER" --licenses > /dev/null 2>&1 || true
-          "$SDKMANAGER" "platforms;android-36"
+          "$SDKMANAGER" "platforms;android-37.2" || "$SDKMANAGER" "platforms;android-37" || true
 
       - name: Resolve Chrome binary
         run: |

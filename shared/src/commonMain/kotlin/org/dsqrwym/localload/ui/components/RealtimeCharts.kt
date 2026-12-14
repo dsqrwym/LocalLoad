@@ -1,6 +1,6 @@
 package org.dsqrwym.localload.ui.components
 
-import androidx.compose.foundation.Canvas
+import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -21,20 +21,30 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.ui.graphics.StrokeJoin
-import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventType
-import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Text
 import io.github.composefluent.surface.Card
+import io.github.koalaplot.core.gestures.GestureConfig
+import io.github.koalaplot.core.line.AreaBaseline
+import io.github.koalaplot.core.line.AreaPlot
+import io.github.koalaplot.core.line.LinePlot
+import io.github.koalaplot.core.style.AreaStyle
+import io.github.koalaplot.core.style.Axis
+import io.github.koalaplot.core.style.KoalaPlotTheme
+import io.github.koalaplot.core.style.LineStyle
+import io.github.koalaplot.core.xygraph.DefaultPoint
+import io.github.koalaplot.core.xygraph.DoubleLinearAxisModel
+import io.github.koalaplot.core.xygraph.Point
+import io.github.koalaplot.core.xygraph.TickPosition
+import io.github.koalaplot.core.xygraph.XYGraph
+import io.github.koalaplot.core.xygraph.rememberAxisContent
+import io.github.koalaplot.core.xygraph.rememberAxisStyle
+import io.github.koalaplot.core.xygraph.rememberGridStyle
 import org.dsqrwym.localload.engine.metrics.PercentilePoint
 import org.dsqrwym.localload.format.HumanFormatter
 import org.dsqrwym.localload.shared.resources.Res
@@ -57,10 +67,8 @@ fun LiveRpsChartCard(
     points: List<LiveChartPoint>,
     modifier: Modifier = Modifier,
 ) {
-    val maxY = points.maxOfOrNull { it.rps }?.coerceAtLeast(1.0) ?: 1.0
-    LineChartCard(
-        title = title,
-        series = if (points.isEmpty()) {
+    val series = remember(points) {
+        if (points.isEmpty()) {
             emptyList()
         } else {
             listOf(
@@ -71,11 +79,14 @@ fun LiveRpsChartCard(
                     fillArea = true,
                 )
             )
-        },
-        maxYLabel = HumanFormatter.formatRps(maxY),
-        midYLabel = HumanFormatter.formatRps(maxY / 2.0),
+        }
+    }
+    LineChartCard(
+        title = title,
+        series = series,
         xFormatter = { "${HumanFormatter.formatFixed(it, 1)}s" },
         yFormatter = { HumanFormatter.formatRps(it) },
+        interactiveZoomPan = false,
         modifier = modifier,
     )
 }
@@ -86,10 +97,8 @@ fun LiveLatencyChartCard(
     points: List<LiveChartPoint>,
     modifier: Modifier = Modifier,
 ) {
-    val maxMs = points.maxOfOrNull { maxOf(it.p50Ms, it.p95Ms, it.p99Ms) }?.coerceAtLeast(0.1) ?: 1.0
-    LineChartCard(
-        title = title,
-        series = if (points.isEmpty()) {
+    val series = remember(points) {
+        if (points.isEmpty()) {
             emptyList()
         } else {
             listOf(
@@ -97,11 +106,14 @@ fun LiveLatencyChartCard(
                 ChartSeries("P95", ChartColors.P95, points.map { it.elapsedMs / 1_000.0 to it.p95Ms }),
                 ChartSeries("P99", ChartColors.P99, points.map { it.elapsedMs / 1_000.0 to it.p99Ms }),
             )
-        },
-        maxYLabel = "${HumanFormatter.formatFixed(maxMs, 2)} ms",
-        midYLabel = "${HumanFormatter.formatFixed(maxMs / 2.0, 2)} ms",
+        }
+    }
+    LineChartCard(
+        title = title,
+        series = series,
         xFormatter = { "${HumanFormatter.formatFixed(it, 1)}s" },
         yFormatter = { "${HumanFormatter.formatFixed(it, 2)} ms" },
+        interactiveZoomPan = false,
         modifier = modifier,
     )
 }
@@ -113,31 +125,26 @@ fun PercentileCurveCard(
     colors: List<Color>,
     modifier: Modifier = Modifier,
 ) {
-    val nonEmpty = seriesList.filter { it.second.isNotEmpty() }
-    val maxMs = nonEmpty
-        .flatMap { it.second }
-        .maxOfOrNull { it.latencyNs.toDouble() / 1_000_000.0 }
-        ?.coerceAtLeast(0.1) ?: 1.0
-
-    val chartSeries = nonEmpty.mapIndexed { idx, (label, pts) ->
-        ChartSeries(
-            label = label,
-            color = colors.getOrElse(idx) { ChartColors.Rps },
-            points = pts.mapIndexed { i, pt ->
-                val x = if (pts.size <= 1) 1.0 else i.toDouble() / (pts.size - 1).toDouble()
-                x to (pt.latencyNs.toDouble() / 1_000_000.0)
-            },
-            fillArea = nonEmpty.size == 1,
-        )
+    val chartSeries = remember(seriesList, colors) {
+        val nonEmpty = seriesList.filter { it.second.isNotEmpty() }
+        nonEmpty.mapIndexed { idx, (label, pts) ->
+            ChartSeries(
+                label = label,
+                color = colors.getOrElse(idx) { ChartColors.Rps },
+                points = pts.mapIndexed { i, pt ->
+                    val x = if (pts.size <= 1) 1.0 else i.toDouble() / (pts.size - 1).toDouble()
+                    x to (pt.latencyNs.toDouble() / 1_000_000.0)
+                },
+                fillArea = nonEmpty.size == 1,
+            )
+        }
     }
-
     LineChartCard(
         title = title,
         series = chartSeries,
-        maxYLabel = "${HumanFormatter.formatFixed(maxMs, 2)} ms",
-        midYLabel = "${HumanFormatter.formatFixed(maxMs / 2.0, 2)} ms",
         xFormatter = { "${HumanFormatter.formatFixed(it * 100.0, 1)}%" },
         yFormatter = { "${HumanFormatter.formatFixed(it, 2)} ms" },
+        interactiveZoomPan = true,
         modifier = modifier,
     )
 }
@@ -146,25 +153,25 @@ fun PercentileCurveCard(
 private fun LineChartCard(
     title: String,
     series: List<ChartSeries>,
-    maxYLabel: String,
-    midYLabel: String,
     xFormatter: (Double) -> String,
     yFormatter: (Double) -> String,
+    interactiveZoomPan: Boolean,
     modifier: Modifier = Modifier,
 ) {
     val gridColor = FluentTheme.colors.stroke.divider.default
     val labelColor = FluentTheme.colors.text.text.secondary
-    val crosshairColor = FluentTheme.colors.text.text.tertiary
-    var hoverFraction by remember(series) { mutableStateOf<Float?>(null) }
+    val accentColor = FluentTheme.colors.text.accent.primary
+    var hoverXValue by remember(series) { mutableStateOf<Double?>(null) }
 
-    val allPoints = remember(series) { series.flatMap { it.points } }
-    val hasData = series.isNotEmpty() && allPoints.isNotEmpty()
-    val minX = remember(allPoints) { allPoints.minOfOrNull { it.first } ?: 0.0 }
-    val maxX = remember(allPoints, minX) {
-        val raw = allPoints.maxOfOrNull { it.first } ?: 1.0
-        if (raw <= minX) minX + 1.0 else raw
+    val plotSeries = remember(series) {
+        series.filter { it.points.isNotEmpty() }.map { s ->
+            PlotSeriesData(
+                source = s,
+                points = s.points.map { (x, y) -> DefaultPoint(x, y) },
+            )
+        }
     }
-    val hoverXValue = hoverFraction?.let { frac -> minX + frac.toDouble() * (maxX - minX) }
+    val hasData = plotSeries.isNotEmpty()
 
     Card(modifier = modifier.fillMaxWidth()) {
         Column(
@@ -183,16 +190,22 @@ private fun LineChartCard(
                     style = FluentTheme.typography.bodyStrong,
                     color = FluentTheme.colors.text.text.primary,
                 )
-                Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (hoverXValue != null && hasData) {
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    val hoveredX = hoverXValue
+                    if (hoveredX != null && hasData) {
                         Text(
-                            text = xFormatter(hoverXValue),
+                            text = xFormatter(hoveredX),
                             style = FluentTheme.typography.caption,
-                            color = FluentTheme.colors.text.accent.primary,
+                            color = accentColor,
+                            maxLines = 1,
                         )
                     }
-                    for (s in series) {
-                        val hoverPoint = hoverXValue?.let { targetX -> findNearestPoint(s.points, targetX) }
+                    for (entry in plotSeries) {
+                        val s = entry.source
+                        val hoveredPt = hoveredX?.let { targetX -> findNearestPoint(s.points, targetX) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
@@ -201,9 +214,10 @@ private fun LineChartCard(
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (hoverPoint != null) "${s.label}: ${yFormatter(hoverPoint.second)}" else s.label,
+                                text = if (hoveredPt != null) "${s.label}: ${yFormatter(hoveredPt.second)}" else s.label,
                                 style = FluentTheme.typography.caption,
-                                color = if (hoverPoint != null) FluentTheme.colors.text.text.primary else labelColor,
+                                color = if (hoveredPt != null) FluentTheme.colors.text.text.primary else labelColor,
+                                maxLines = 1,
                             )
                         }
                     }
@@ -214,7 +228,7 @@ private fun LineChartCard(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(140.dp),
+                        .height(170.dp),
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
@@ -224,151 +238,178 @@ private fun LineChartCard(
                     )
                 }
             } else {
-                val maxY = allPoints.maxOf { it.second }.coerceAtLeast(1e-6)
-                val dashEffect = remember { PathEffect.dashPathEffect(floatArrayOf(6f, 6f), 0f) }
-
-                Column(modifier = Modifier.fillMaxWidth()) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(150.dp),
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .width(68.dp)
-                                .height(150.dp)
-                                .padding(end = 6.dp),
-                            verticalArrangement = Arrangement.SpaceBetween,
-                            horizontalAlignment = Alignment.End,
-                        ) {
-                            Text(maxYLabel, style = FluentTheme.typography.caption, color = labelColor, maxLines = 1)
-                            Text(midYLabel, style = FluentTheme.typography.caption, color = labelColor, maxLines = 1)
-                            Text("0", style = FluentTheme.typography.caption, color = labelColor, maxLines = 1)
-                        }
-                        Canvas(
-                            modifier = Modifier
-                                .fillMaxSize()
-                                .pointerInput(series) {
-                                    awaitPointerEventScope {
-                                        while (true) {
-                                            val event = awaitPointerEvent()
-                                            val pos = event.changes.firstOrNull()?.position
-                                            when (event.type) {
-                                                PointerEventType.Move,
-                                                PointerEventType.Enter,
-                                                PointerEventType.Press -> {
-                                                    if (pos != null && size.width > 0) {
-                                                        hoverFraction = (pos.x / size.width.toFloat()).coerceIn(0f, 1f)
-                                                    }
-                                                }
-                                                PointerEventType.Exit,
-                                                PointerEventType.Release -> {
-                                                    if (event.type == PointerEventType.Exit) {
-                                                        hoverFraction = null
-                                                    }
-                                                }
-                                                else -> Unit
-                                            }
-                                        }
-                                    }
-                                }
-                        ) {
-                            val w = size.width
-                            val h = size.height
-
-                            // 4 evenly spaced horizontal guide lines (top, 1/3, 2/3, bottom)
-                            for (i in 0..3) {
-                                val y = h * (i / 3f)
-                                drawLine(
-                                    color = gridColor,
-                                    start = Offset(0f, y),
-                                    end = Offset(w, y),
-                                    strokeWidth = 1f,
-                                )
-                            }
-
-                            for (s in series) {
-                                if (s.points.isEmpty()) continue
-                                val linePath = Path()
-                                val fillPath = Path()
-                                s.points.forEachIndexed { idx, (xVal, yVal) ->
-                                    val x = (((xVal - minX) / (maxX - minX)).toFloat()).coerceIn(0f, 1f) * w
-                                    val y = h - (((yVal / maxY).toFloat()).coerceIn(0f, 1f) * (h - 6f)) - 3f
-                                    if (idx == 0) {
-                                        linePath.moveTo(x, y)
-                                        if (s.fillArea) {
-                                            fillPath.moveTo(x, h)
-                                            fillPath.lineTo(x, y)
-                                        }
-                                    } else {
-                                        linePath.lineTo(x, y)
-                                        if (s.fillArea) {
-                                            fillPath.lineTo(x, y)
-                                        }
-                                    }
-                                    if (s.points.size == 1) {
-                                        drawCircle(color = s.color, radius = 4f, center = Offset(x, y))
-                                    }
-                                }
-                                if (s.fillArea && s.points.size > 1) {
-                                    val lastX = (((s.points.last().first - minX) / (maxX - minX)).toFloat()).coerceIn(0f, 1f) * w
-                                    fillPath.lineTo(lastX, h)
-                                    fillPath.close()
-                                    drawPath(
-                                        path = fillPath,
-                                        brush = Brush.verticalGradient(
-                                            colors = listOf(s.color.copy(alpha = 0.24f), s.color.copy(alpha = 0.02f)),
-                                            startY = 0f,
-                                            endY = h,
-                                        ),
-                                    )
-                                }
-                                if (s.points.size > 1) {
-                                    drawPath(
-                                        path = linePath,
-                                        color = s.color,
-                                        style = Stroke(width = 2.5f, cap = StrokeCap.Round, join = StrokeJoin.Round),
-                                    )
-                                }
-                            }
-
-                            // Hover crosshair and nearest sample dot markers
-                            if (hoverXValue != null) {
-                                val crosshairX = ((hoverXValue - minX) / (maxX - minX)).toFloat().coerceIn(0f, 1f) * w
-                                drawLine(
-                                    color = crosshairColor.copy(alpha = 0.7f),
-                                    start = Offset(crosshairX, 0f),
-                                    end = Offset(crosshairX, h),
-                                    strokeWidth = 1.5f,
-                                    pathEffect = dashEffect,
-                                )
-                                for (s in series) {
-                                    val nearest = findNearestPoint(s.points, hoverXValue) ?: continue
-                                    val px = (((nearest.first - minX) / (maxX - minX)).toFloat()).coerceIn(0f, 1f) * w
-                                    val py = h - (((nearest.second / maxY).toFloat()).coerceIn(0f, 1f) * (h - 6f)) - 3f
-                                    drawCircle(color = s.color.copy(alpha = 0.28f), radius = 8f, center = Offset(px, py))
-                                    drawCircle(color = s.color, radius = 4f, center = Offset(px, py))
-                                }
-                            }
+                val (minX, maxX, maxY) = remember(plotSeries) {
+                    var loX = Double.POSITIVE_INFINITY
+                    var hiX = Double.NEGATIVE_INFINITY
+                    var hiY = 0.0
+                    for (entry in plotSeries) {
+                        for (pt in entry.points) {
+                            if (pt.x < loX) loX = pt.x
+                            if (pt.x > hiX) hiX = pt.x
+                            if (pt.y > hiY) hiY = pt.y
                         }
                     }
+                    if (!loX.isFinite()) loX = 0.0
+                    if (!hiX.isFinite() || hiX <= loX) hiX = loX + 1.0
+                    val safeMaxY = (hiY * 1.08).coerceAtLeast(1.0)
+                    Triple(loX, hiX, safeMaxY)
+                }
 
-                    // X-axis range labels
-                    Row(
+                // Disable live-chart reveal animation with snap() so 500ms updates never spin at 60fps during load tests.
+                val xAxisModel = remember(minX, maxX) {
+                    DoubleLinearAxisModel(
+                        range = minX..maxX,
+                        minorTickCount = 0,
+                        minimumMajorTickSpacing = 64.dp,
+                    )
+                }
+                val yAxisModel = remember(maxY) {
+                    DoubleLinearAxisModel(
+                        range = 0.0..maxY,
+                        minorTickCount = 0,
+                        minimumMajorTickSpacing = 36.dp,
+                    )
+                }
+                val gestureConfig = remember(interactiveZoomPan) {
+                    GestureConfig(
+                        panXEnabled = interactiveZoomPan,
+                        panYEnabled = false,
+                        zoomXEnabled = interactiveZoomPan,
+                        zoomYEnabled = interactiveZoomPan,
+                        independentZoomEnabled = interactiveZoomPan,
+                        panFlingAnimationEnabled = false,
+                    )
+                }
+                val axisConfig = remember(gridColor) {
+                    Axis(
+                        color = gridColor,
+                        majorTickSize = 0.dp,
+                        minorTickSize = 0.dp,
+                        lineThickness = 1.dp,
+                        xyGraphTickPosition = TickPosition.None,
+                        majorGridlineStyle = LineStyle(SolidColor(gridColor), strokeWidth = 1.dp),
+                        minorGridlineStyle = null,
+                    )
+                }
+
+                KoalaPlotTheme(
+                    animationSpec = snap(),
+                    axis = axisConfig,
+                ) {
+                    val axisStyle = rememberAxisStyle(color = gridColor, lineWidth = 1.dp)
+                    val xAxisContent = rememberAxisContent<Double>(
+                        style = axisStyle,
+                        labels = { value ->
+                            Text(
+                                text = xFormatter(value),
+                                style = FluentTheme.typography.caption,
+                                color = labelColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(top = 4.dp),
+                            )
+                        },
+                    )
+                    val yAxisContent = rememberAxisContent<Double>(
+                        style = axisStyle,
+                        labels = { value ->
+                            Text(
+                                text = yFormatter(value),
+                                style = FluentTheme.typography.caption,
+                                color = labelColor,
+                                maxLines = 1,
+                                modifier = Modifier.padding(end = 6.dp),
+                            )
+                        },
+                    )
+                    val gridStyle = rememberGridStyle(
+                        horizontalMajorStyle = LineStyle(SolidColor(gridColor), strokeWidth = 1.dp),
+                        horizontalMinorStyle = null,
+                        verticalMajorStyle = LineStyle(SolidColor(gridColor.copy(alpha = 0.45f)), strokeWidth = 1.dp),
+                        verticalMinorStyle = null,
+                    )
+
+                    XYGraph(
+                        xAxisModel = xAxisModel,
+                        yAxisModel = yAxisModel,
+                        xAxisContent = xAxisContent,
+                        yAxisContent = yAxisContent,
+                        gridStyle = gridStyle,
+                        gestureConfig = gestureConfig,
+                        onPointerEvent = { event ->
+                            when (event.type) {
+                                PointerEventType.Move,
+                                PointerEventType.Enter,
+                                PointerEventType.Press -> {
+                                    event.changes.firstOrNull()?.position?.let { pos ->
+                                        hoverXValue = scale(pos).x
+                                    }
+                                }
+                                PointerEventType.Exit -> hoverXValue = null
+                                else -> Unit
+                            }
+                        },
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(start = 68.dp, top = 4.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
+                            .height(178.dp),
                     ) {
-                        Text(xFormatter(minX), style = FluentTheme.typography.caption, color = labelColor)
-                        Text(xFormatter((minX + maxX) / 2.0), style = FluentTheme.typography.caption, color = labelColor)
-                        Text(xFormatter(maxX), style = FluentTheme.typography.caption, color = labelColor)
+                        for (entry in plotSeries) {
+                            val s = entry.source
+                            val hoveredX = hoverXValue
+                            val nearestX = hoveredX?.let { findNearestPoint(s.points, it)?.first }
+                            val lineStyle = LineStyle(
+                                brush = SolidColor(s.color),
+                                strokeWidth = 2.dp,
+                            )
+                            val dotSymbol: (@Composable (Point<Double, Double>) -> Unit)? =
+                                if (entry.points.size == 1 || nearestX != null) {
+                                    { pt ->
+                                        if (entry.points.size == 1 || pt.x == nearestX) {
+                                            Box(
+                                                modifier = Modifier
+                                                    .size(if (pt.x == nearestX) 8.dp else 6.dp)
+                                                    .background(s.color, CircleShape)
+                                            )
+                                        }
+                                    }
+                                } else {
+                                    null
+                                }
+
+                            if (s.fillArea && entry.points.size > 1) {
+                                AreaPlot(
+                                    data = entry.points,
+                                    areaBaseline = AreaBaseline.HorizontalLine(0.0),
+                                    areaStyle = AreaStyle(
+                                        brush = Brush.verticalGradient(
+                                            colors = listOf(s.color.copy(alpha = 0.24f), s.color.copy(alpha = 0.02f)),
+                                        ),
+                                    ),
+                                    lineStyle = lineStyle,
+                                    symbol = dotSymbol,
+                                    animationSpec = snap(),
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            } else {
+                                LinePlot(
+                                    data = entry.points,
+                                    lineStyle = lineStyle,
+                                    symbol = dotSymbol,
+                                    animationSpec = snap(),
+                                    modifier = Modifier.fillMaxSize(),
+                                )
+                            }
+                        }
                     }
                 }
             }
         }
     }
 }
+
+private data class PlotSeriesData(
+    val source: ChartSeries,
+    val points: List<Point<Double, Double>>,
+)
 
 private fun findNearestPoint(
     points: List<Pair<Double, Double>>,

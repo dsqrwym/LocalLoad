@@ -11,8 +11,8 @@ public enum class ValidationErrorCode {
     INVALID_REQUEST_COUNT,
     INVALID_WARMUP,
     INVALID_TIMEOUT,
-    INVALID_KEEP_ALIVE_DURATION,
     INVALID_PIPELINING_FACTOR,
+    INVALID_IO_THREADS,
     INVALID_ERROR_RATE,
     INVALID_RATE_SPEC,
     INVALID_SAMPLE_INTERVAL,
@@ -55,6 +55,9 @@ public class ValidatedLoadTestSpec internal constructor(
 
 public object SpecValidator {
     private val emptyBytes = ByteArray(0)
+
+    internal fun parseUrlOrNull(rawUrl: String): ParsedUrl? =
+        parseAndValidateUrl(rawUrl, mutableListOf())
 
     public fun validate(spec: LoadTestSpec): ValidationResult<ValidatedLoadTestSpec> {
         val errors = mutableListOf<ValidationError>()
@@ -151,21 +154,21 @@ public object SpecValidator {
                 )
             )
         }
-        if (spec.http.keepAliveDurationMs < 0L) {
-            errors.add(
-                ValidationError(
-                    field = "http.keepAliveDurationMs",
-                    code = ValidationErrorCode.INVALID_KEEP_ALIVE_DURATION,
-                    message = "Keep-alive duration must be >= 0 ms.",
-                )
-            )
-        }
         if (spec.http.pipeliningFactor !in 1..EngineConstants.MAX_PIPELINING_FACTOR) {
             errors.add(
                 ValidationError(
                     field = "http.pipeliningFactor",
                     code = ValidationErrorCode.INVALID_PIPELINING_FACTOR,
                     message = "Pipelining factor must be between 1 and ${EngineConstants.MAX_PIPELINING_FACTOR}.",
+                )
+            )
+        }
+        if (spec.http.ioThreads !in 0..EngineConstants.MAX_IO_THREADS) {
+            errors.add(
+                ValidationError(
+                    field = "http.ioThreads",
+                    code = ValidationErrorCode.INVALID_IO_THREADS,
+                    message = "IO threads must be between 0 (auto) and ${EngineConstants.MAX_IO_THREADS}.",
                 )
             )
         }
@@ -206,7 +209,7 @@ public object SpecValidator {
             }
             val trimmedValue = rawValue.trim()
             normalizedCustomHeaders.add(name to trimmedValue)
-            presentLowerNames.add(name.asciiLowercase())
+            presentLowerNames.add(name.lowercase())
         }
 
         if (errors.isNotEmpty() || parsedUrl == null) {
@@ -267,7 +270,7 @@ public object SpecValidator {
             return null
         }
 
-        val scheme = trimmed.substring(0, schemeSep).asciiLowercase()
+        val scheme = trimmed.substring(0, schemeSep).lowercase()
         val isTls = when (scheme) {
             "http" -> false
             "https" -> true
@@ -451,11 +454,5 @@ public object SpecValidator {
             if (!isTokenChar) return false
         }
         return true
-    }
-
-    private fun String.asciiLowercase(): String = buildString(length) {
-        for (ch in this@asciiLowercase) {
-            append(if (ch in 'A'..'Z') (ch.code + 32).toChar() else ch)
-        }
     }
 }

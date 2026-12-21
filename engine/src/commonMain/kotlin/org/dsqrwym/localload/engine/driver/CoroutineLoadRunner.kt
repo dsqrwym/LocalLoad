@@ -1,13 +1,6 @@
 package org.dsqrwym.localload.engine.driver
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineStart
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.delay
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.joinAll
-import kotlinx.coroutines.launch
+import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.config.LoadMode
@@ -18,7 +11,10 @@ import org.dsqrwym.localload.engine.rate.expectedIntervalNsForRps
 import org.dsqrwym.localload.engine.rate.toSchedule
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.time.Duration.Companion.milliseconds
+import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
 internal data class SingleRequestOutcome(
@@ -60,7 +56,7 @@ internal object CoroutineLoadRunner {
         }
 
         val phaseStartRef = TimeSource.Monotonic.markNow()
-        var measurementMark = if (hasWarmup) null else phaseStartRef
+        val measurementMark = AtomicReference<TimeMark?>(if (hasWarmup) null else phaseStartRef)
 
         val warmupJob: Job? = if (hasWarmup) {
             launch {
@@ -68,9 +64,9 @@ internal object CoroutineLoadRunner {
                     stopSignal.awaitStop()
                 }
                 val timer = launch {
-                    delay(spec.spec.warmupMs)
+                    delay(spec.spec.warmupMs.milliseconds)
                     if (!stopSignal.isStopped && warmupActive.compareAndSet(expectedValue = true, newValue = false)) {
-                        measurementMark = TimeSource.Monotonic.markNow()
+                        measurementMark.store(TimeSource.Monotonic.markNow())
                         onWarmupFinished()
                     }
                 }
@@ -92,6 +88,7 @@ internal object CoroutineLoadRunner {
             } catch (e: CancellationException) {
                 throw e
             } catch (_: Throwable) {
+                currentCoroutineContext().ensureActive()
                 SingleRequestOutcome(statusCode = 0, bodyBytesRead = 0L, errorKind = RequestErrorKind.OTHER)
             }
             if (startedDuringWarmup) return
@@ -105,7 +102,7 @@ internal object CoroutineLoadRunner {
         }
 
         if (!hasWarmup && !stopSignal.isStopped) {
-            measurementMark = TimeSource.Monotonic.markNow()
+            measurementMark.store(TimeSource.Monotonic.markNow())
             onWarmupFinished()
         }
 
@@ -158,7 +155,7 @@ internal object CoroutineLoadRunner {
                             lastElapsedMs = 0L
                             budgetAccum = 0.0
                         }
-                        val mark = measurementMark ?: phaseStartRef
+                        val mark = measurementMark.load() ?: phaseStartRef
                         val nowMs = mark.elapsedNow().inWholeMilliseconds
                         val dtMs = (nowMs - lastElapsedMs).coerceAtLeast(1L)
                         val rps = schedule.rpsAt(nowMs)
@@ -191,7 +188,7 @@ internal object CoroutineLoadRunner {
                         }
 
                         if (budgetExhausted) break
-                        delay(OPEN_LOOP_TICK_MS)
+                        delay(OPEN_LOOP_TICK_MS.milliseconds)
                     }
                     activeRequests.toList().joinAll()
                 } finally {
@@ -238,12 +235,8 @@ private val FETCH_FORBIDDEN_EXACT_HEADERS: Set<String> = setOf(
  * 依 Fetch 规范过滤浏览器禁止脚本设置的请求头（大小写无关）。
  */
 internal fun filterFetchForbiddenHeaders(headers: List<Pair<String, String>>): List<Pair<String, String>> {
-    return headers.filter { (name, _) ->
-        val lower = buildString(name.length) {
-            for (ch in name) {
-                append(if (ch in 'A'..'Z') (ch.code + 32).toChar() else ch)
-            }
-        }
+    return headers.filter { [name, _] ->
+        val lower = name.lowercase()
         lower !in FETCH_FORBIDDEN_EXACT_HEADERS &&
             !lower.startsWith("proxy-") &&
             !lower.startsWith("sec-")

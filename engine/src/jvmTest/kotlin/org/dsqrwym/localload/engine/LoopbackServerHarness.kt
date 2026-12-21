@@ -3,35 +3,13 @@ package org.dsqrwym.localload.engine
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
-import io.netty.channel.Channel
-import io.netty.channel.ChannelFutureListener
-import io.netty.channel.ChannelHandlerContext
-import io.netty.channel.ChannelInitializer
-import io.netty.channel.ChannelOption
-import io.netty.channel.SimpleChannelInboundHandler
+import io.netty.channel.*
 import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.channel.socket.SocketChannel
 import io.netty.channel.socket.nio.NioServerSocketChannel
-import io.netty.handler.codec.http.DefaultFullHttpResponse
-import io.netty.handler.codec.http.FullHttpRequest
-import io.netty.handler.codec.http.HttpHeaderNames
-import io.netty.handler.codec.http.HttpHeaderValues
-import io.netty.handler.codec.http.HttpObjectAggregator
-import io.netty.handler.codec.http.HttpResponseStatus
-import io.netty.handler.codec.http.HttpServerCodec
-import io.netty.handler.codec.http.HttpUtil
-import io.netty.handler.codec.http.HttpVersion
-import io.netty.handler.codec.http2.DefaultHttp2Headers
-import io.netty.handler.codec.http2.Http2ConnectionHandler
-import io.netty.handler.codec.http2.Http2ConnectionHandlerBuilder
-import io.netty.handler.codec.http2.Http2EventAdapter
-import io.netty.handler.codec.http2.Http2Headers
-import io.netty.handler.ssl.ApplicationProtocolConfig
-import io.netty.handler.ssl.ApplicationProtocolNames
-import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler
-import io.netty.handler.ssl.SslContext
-import io.netty.handler.ssl.SslContextBuilder
-import io.netty.handler.ssl.SslProvider
+import io.netty.handler.codec.http.*
+import io.netty.handler.codec.http2.*
+import io.netty.handler.ssl.*
 import io.netty.util.collection.IntObjectHashMap
 import java.io.ByteArrayOutputStream
 import java.net.InetSocketAddress
@@ -49,9 +27,9 @@ internal class LoopbackServerHarness(
     private val responsePayload: ByteArray = "ok".encodeToByteArray(),
     private val status: HttpResponseStatus = HttpResponseStatus.OK,
     private val responseDelayMs: Long = 0L,
-    private val useTls: Boolean = false,
+    useTls: Boolean = false,
     private val enableHttp2: Boolean = false,
-    private val workerThreads: Int = Runtime.getRuntime().availableProcessors().coerceAtLeast(1),
+    workerThreads: Int = (Runtime.getRuntime().availableProcessors() / 2).coerceIn(2, 4),
 ) : AutoCloseable {
     private val bossGroup = NioEventLoopGroup(1)
     private val workerGroup = NioEventLoopGroup(workerThreads)
@@ -59,6 +37,22 @@ internal class LoopbackServerHarness(
     private val sharedPayload: ByteBuf = Unpooled.unreleasableBuffer(rawSharedPayload)
     private val gzippedPayload: ByteArray = gzipBytes(responsePayload)
     private val redirectedBody: ByteArray = "redirected-ok".encodeToByteArray()
+    private val fastH1KeepAliveHeaders: HttpHeaders = DefaultHttpHeaders(false)
+        .set(HttpHeaderNames.CONTENT_TYPE, "text/plain; charset=utf-8")
+        .setInt(HttpHeaderNames.CONTENT_LENGTH, responsePayload.size)
+        .set(HttpHeaderNames.CONNECTION, HttpHeaderValues.KEEP_ALIVE)
+    private val fastH1CloseHeaders: HttpHeaders = DefaultHttpHeaders(false)
+        .set(HttpHeaderNames.CONTENT_TYPE, "text/plain; charset=utf-8")
+        .setInt(HttpHeaderNames.CONTENT_LENGTH, responsePayload.size)
+        .set(HttpHeaderNames.CONNECTION, HttpHeaderValues.CLOSE)
+    private val fastH2OkHeaders: Http2Headers = ReadOnlyHttp2Headers.serverHeaders(
+        false,
+        status.codeAsText(),
+        io.netty.util.AsciiString.cached("content-type"),
+        io.netty.util.AsciiString.cached("text/plain; charset=utf-8"),
+        io.netty.util.AsciiString.cached("content-length"),
+        io.netty.util.AsciiString.of(responsePayload.size.toString()),
+    )
     private val tempKeystorePath: Path?
     private val serverSslContext: SslContext?
     private val serverChannel: Channel
@@ -68,7 +62,7 @@ internal class LoopbackServerHarness(
 
     init {
         if (useTls) {
-            val (ksPath, sslCtx) = createEphemeralServerSslContext(enableHttp2)
+            val [ksPath, sslCtx] = createEphemeralServerSslContext(enableHttp2)
             tempKeystorePath = ksPath
             serverSslContext = sslCtx
         } else {
@@ -89,7 +83,7 @@ internal class LoopbackServerHarness(
                             pipeline.addLast(object : ApplicationProtocolNegotiationHandler(ApplicationProtocolNames.HTTP_1_1) {
                                 override fun configurePipeline(ctx: ChannelHandlerContext, protocol: String) {
                                     if (ApplicationProtocolNames.HTTP_2 == protocol) {
-                                        ctx.pipeline().addLast(createHttp2ServerHandler())
+                                        addHttp2Handlers(ctx.pipeline())
                                     } else {
                                         addHttp1Handlers(ctx.pipeline())
                                     }
@@ -100,8 +94,8 @@ internal class LoopbackServerHarness(
                         }
                     } else if (enableHttp2) {
                         // Cleartext h2c Prior Knowledge.
-                        pipeline.addLast(createHttp2ServerHandler())
-                        pipeline.addLast(object : io.netty.channel.ChannelInboundHandlerAdapter() {
+                        addHttp2Handlers(pipeline)
+                        pipeline.addLast(object : ChannelInboundHandlerAdapter() {
                             override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
                                 ctx.close()
                             }
@@ -118,14 +112,44 @@ internal class LoopbackServerHarness(
         baseUrl = "$scheme://127.0.0.1:$port"
     }
 
-    private fun addHttp1Handlers(pipeline: io.netty.channel.ChannelPipeline) {
+    private fun addHttp1Handlers(pipeline: ChannelPipeline) {
         pipeline.addLast(
-            HttpServerCodec(),
+            HttpRequestDecoder(HttpDecoderConfig().setValidateHeaders(false)),
+            HttpResponseEncoder(),
             HttpObjectAggregator(65_536),
             object : SimpleChannelInboundHandler<FullHttpRequest>() {
+                private var pendingFlush = false
+
                 override fun channelRead0(ctx: ChannelHandlerContext, msg: FullHttpRequest) {
                     val keepAlive = HttpUtil.isKeepAlive(msg)
-                    val path = msg.uri().substringBefore('?')
+                    val uri = msg.uri()
+                    val qIdx = uri.indexOf('?')
+                    val path = if (qIdx >= 0) uri.substring(0, qIdx) else uri
+                    val isFastPath = responseDelayMs == 0L &&
+                        path != "/echo" &&
+                        path != "/head" &&
+                        path != "/gzip" &&
+                        path != "/redirect" &&
+                        path != "/final" &&
+                        path != "/slow"
+
+                    if (isFastPath) {
+                        val response = DefaultFullHttpResponse(
+                            HttpVersion.HTTP_1_1,
+                            status,
+                            sharedPayload.duplicate(),
+                            if (keepAlive) fastH1KeepAliveHeaders else fastH1CloseHeaders,
+                            EmptyHttpHeaders.INSTANCE,
+                        )
+                        if (keepAlive) {
+                            ctx.write(response, ctx.voidPromise())
+                            pendingFlush = true
+                        } else {
+                            ctx.writeAndFlush(response).addListener(ChannelFutureListener.CLOSE)
+                        }
+                        return
+                    }
+
                     val method = msg.method().name()
                     val reqHeader = msg.headers().get("X-Test") ?: ""
                     val reqBody = if (path == "/echo") {
@@ -136,7 +160,7 @@ internal class LoopbackServerHarness(
                         ""
                     }
 
-                    val sendResponse = {
+                    val sendResponse: () -> Unit = {
                         val response = buildHttp1Response(path, method, reqHeader, reqBody)
                         if (keepAlive) {
                             response.headers().set(HttpHeaderNames.CONNECTION, HttpHeaderValues.KEEP_ALIVE)
@@ -155,6 +179,14 @@ internal class LoopbackServerHarness(
                     }
                 }
 
+                override fun channelReadComplete(ctx: ChannelHandlerContext) {
+                    if (pendingFlush) {
+                        pendingFlush = false
+                        ctx.flush()
+                    }
+                    ctx.fireChannelReadComplete()
+                }
+
                 override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
                     ctx.close()
                 }
@@ -162,7 +194,21 @@ internal class LoopbackServerHarness(
         )
     }
 
-    private fun createHttp2ServerHandler(): Http2ConnectionHandler {
+    private fun addHttp2Handlers(pipeline: ChannelPipeline) {
+        var pendingFlush = false
+        pipeline.addLast(createHttp2ServerHandler { pendingFlush = true })
+        pipeline.addLast(object : ChannelInboundHandlerAdapter() {
+            override fun channelReadComplete(ctx: ChannelHandlerContext) {
+                if (pendingFlush) {
+                    pendingFlush = false
+                    ctx.flush()
+                }
+                ctx.fireChannelReadComplete()
+            }
+        })
+    }
+
+    private fun createHttp2ServerHandler(markFlushNeeded: () -> Unit): Http2ConnectionHandler {
         val requests = IntObjectHashMap<H2RequestBuffer>()
         lateinit var handler: Http2ConnectionHandler
 
@@ -187,11 +233,14 @@ internal class LoopbackServerHarness(
                 padding: Int,
                 endStream: Boolean,
             ) {
-                val path = (headers.path()?.toString() ?: "/").substringBefore('?')
+                val rawPath = headers.path()
+                val pathStr = rawPath?.toString() ?: "/"
+                val qIdx = pathStr.indexOf('?')
+                val path = if (qIdx >= 0) pathStr.substring(0, qIdx) else pathStr
                 val method = headers.method()?.toString() ?: "GET"
                 val xTest = headers.get("x-test")?.toString() ?: ""
                 if (endStream) {
-                    sendHttp2Response(ctx, handler, streamId, path, method, xTest, "")
+                    sendHttp2Response(ctx, handler, streamId, path, method, xTest, "", markFlushNeeded)
                 } else {
                     requests.put(streamId, H2RequestBuffer(path, method, xTest))
                 }
@@ -220,6 +269,7 @@ internal class LoopbackServerHarness(
                             req.method,
                             req.xTest,
                             req.body.toByteArray().decodeToString(),
+                            markFlushNeeded,
                         )
                     }
                 }
@@ -228,6 +278,7 @@ internal class LoopbackServerHarness(
         }
 
         handler = Http2ConnectionHandlerBuilder()
+            .initialSettings(Http2Settings().initialWindowSize(1_048_576))
             .frameListener(listener)
             .build()
         return handler
@@ -241,8 +292,19 @@ internal class LoopbackServerHarness(
         method: String,
         xTest: String,
         reqBody: String,
+        markFlushNeeded: () -> Unit,
     ) {
-        val writeNow = {
+        val isDelayed = responseDelayMs > 0L || path == "/slow"
+        val isFastPath = !isDelayed && path != "/echo" && path != "/gzip"
+        if (isFastPath) {
+            val encoder = handler.encoder()
+            encoder.writeHeaders(ctx, streamId, fastH2OkHeaders, 0, false, ctx.voidPromise())
+            encoder.writeData(ctx, streamId, sharedPayload.retainedDuplicate(), 0, true, ctx.voidPromise())
+            markFlushNeeded()
+            return
+        }
+
+        val writeNow: () -> Unit = {
             val headers = DefaultHttp2Headers(false)
                 .status(status.codeAsText())
                 .add("content-type", "text/plain; charset=utf-8")
@@ -264,12 +326,16 @@ internal class LoopbackServerHarness(
                 }
             }
             val encoder = handler.encoder()
-            encoder.writeHeaders(ctx, streamId, headers, 0, false, ctx.newPromise())
-            encoder.writeData(ctx, streamId, bodyBuf, 0, true, ctx.newPromise())
-            ctx.flush()
+            encoder.writeHeaders(ctx, streamId, headers, 0, false, ctx.voidPromise())
+            encoder.writeData(ctx, streamId, bodyBuf, 0, true, ctx.voidPromise())
+            if (isDelayed) {
+                ctx.flush()
+            } else {
+                markFlushNeeded()
+            }
         }
 
-        if (responseDelayMs > 0L || path == "/slow") {
+        if (isDelayed) {
             val delay = if (path == "/slow" && responseDelayMs == 0L) 400L else responseDelayMs
             ctx.executor().schedule(writeNow, delay, TimeUnit.MILLISECONDS)
         } else {

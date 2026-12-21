@@ -1,31 +1,24 @@
 package org.dsqrwym.localload.engine.session
 
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.isActive
-import kotlinx.coroutines.launch
 import org.dsqrwym.localload.engine.capabilities.EngineCapabilities
-import org.dsqrwym.localload.engine.config.LoadTestSpec
-import org.dsqrwym.localload.engine.config.SpecValidator
-import org.dsqrwym.localload.engine.config.StopCondition
-import org.dsqrwym.localload.engine.config.ValidatedLoadTestSpec
-import org.dsqrwym.localload.engine.config.ValidationResult
+import org.dsqrwym.localload.engine.config.*
 import org.dsqrwym.localload.engine.driver.LoadDriver
-import org.dsqrwym.localload.engine.driver.PlatformLoadDriver
 import org.dsqrwym.localload.engine.driver.StopSignal
+import org.dsqrwym.localload.engine.driver.createPlatformLoadDriver
 import org.dsqrwym.localload.engine.metrics.LiveMetricsSnapshot
 import org.dsqrwym.localload.engine.metrics.LoadTestReport
 import org.dsqrwym.localload.engine.metrics.MetricsEngine
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
+import kotlin.concurrent.atomics.AtomicReference
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 import kotlin.time.TimeMark
 import kotlin.time.TimeSource
 
@@ -72,6 +65,7 @@ public class LoadTestSession private constructor(
         startedAtEpochMs = startedAtEpochMs,
         runId = runId,
         supportsWireByteCounts = driver.capabilities.supportsWireByteCounts,
+        initialRecordingActive = false,
     )
     private val stopSignal = StopSignal()
     private val started = AtomicBoolean(false)
@@ -116,33 +110,36 @@ public class LoadTestSession private constructor(
         _state.value = SessionState.Preparing
 
         val sessionStartMark = TimeSource.Monotonic.markNow()
-        var measurementStartMark: TimeMark? = null
-        var durationTimerJob: Job? = null
+        val measurementStartMark = AtomicReference<TimeMark?>(null)
+        val durationTimerJob = AtomicReference<Job?>(null)
         var samplerJob: Job? = null
         val durationTriggered = AtomicBoolean(false)
         val thresholdTriggered = AtomicBoolean(false)
         val stopElapsedMs = AtomicLong(-1L)
 
         fun markMeasurementStopped() {
-            measurementStartMark?.let { mark ->
+            val _ = measurementStartMark.load()?.let { mark ->
                 stopElapsedMs.compareAndSet(expectedValue = -1L, newValue = mark.elapsedNow().inWholeMilliseconds)
             }
         }
 
         fun startMeasurementPhase() {
-            if (measurementStartMark != null) return
-            measurementStartMark = TimeSource.Monotonic.markNow()
+            // Single-entry guaranteed by warmupFinishedFlag.compareAndSet in onWarmupFinished.
+            measurementStartMark.store(TimeSource.Monotonic.markNow())
             metrics.markWarmupFinished()
             if (!stopSignal.isStopped) {
                 _state.value = SessionState.Running(elapsedMs = 0L)
             }
             val stopCondition = spec.stopCondition
-            if (stopCondition is StopCondition.Duration && durationTimerJob == null) {
-                durationTimerJob = scope.launch {
-                    delay(stopCondition.durationMs)
+            if (stopCondition is StopCondition.Duration && durationTimerJob.load() == null) {
+                val timer = scope.launch {
+                    delay(stopCondition.durationMs.milliseconds)
                     markMeasurementStopped()
                     durationTriggered.store(true)
                     stopSignal.requestStop()
+                }
+                if (!durationTimerJob.compareAndSet(expectedValue = null, newValue = timer)) {
+                    timer.cancel()
                 }
             }
         }
@@ -163,12 +160,12 @@ public class LoadTestSession private constructor(
 
             samplerJob = scope.launch {
                 while (isActive && !stopSignal.isStopped) {
-                    delay(spec.sampleIntervalMs)
+                    delay(spec.sampleIntervalMs.milliseconds)
                     if (stopSignal.isStopped) break
 
-                    val measureMark = measurementStartMark
+                    val measureMark = measurementStartMark.load()
                     if (measureMark == null) {
-                        if (spec.warmupMs > 0L) {
+                        if (!stopSignal.isStopped && spec.warmupMs > 0L) {
                             val warmupElapsed = sessionStartMark.elapsedNow().inWholeMilliseconds
                             _state.value = SessionState.WarmingUp(
                                 elapsedMs = warmupElapsed.coerceAtMost(spec.warmupMs),
@@ -178,6 +175,7 @@ public class LoadTestSession private constructor(
                     } else {
                         val elapsedMs = measureMark.elapsedNow().inWholeMilliseconds
                         val snapshot = metrics.sample(elapsedMs)
+                        if (stopSignal.isStopped) break
                         _liveMetrics.value = snapshot
                         _state.value = SessionState.Running(elapsedMs)
                         if (
@@ -201,12 +199,12 @@ public class LoadTestSession private constructor(
             )
             markMeasurementStopped()
 
-            samplerJob.cancel()
-            durationTimerJob?.cancel()
+            samplerJob.cancelAndJoin()
+            durationTimerJob.load()?.cancel()
 
             _state.value = SessionState.Stopping
             val finalElapsedMs = stopElapsedMs.load().takeIf { it >= 0L }
-                ?: (measurementStartMark?.elapsedNow()?.inWholeMilliseconds ?: 0L)
+                ?: (measurementStartMark.load()?.elapsedNow()?.inWholeMilliseconds ?: 0L)
 
             val isCancelled = userCancelled.load() && !durationTriggered.load() && !thresholdTriggered.load()
             if (isCancelled) {
@@ -241,7 +239,7 @@ public class LoadTestSession private constructor(
             )
         } finally {
             samplerJob?.cancel()
-            durationTimerJob?.cancel()
+            durationTimerJob.load()?.cancel()
             stopSignal.requestStop()
         }
     }
@@ -267,7 +265,7 @@ public class LoadTestSession private constructor(
             val seq = runSequence.fetchAndAdd(1L)
             return LoadTestSession(
                 validated = validated,
-                driver = PlatformLoadDriver(),
+                driver = createPlatformLoadDriver(),
                 scope = scope,
                 runId = "run-$epochMs-$seq",
                 startedAtEpochMs = epochMs,

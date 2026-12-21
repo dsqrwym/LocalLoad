@@ -40,9 +40,12 @@ internal class NettyLoadDriver(
             is LoadMode.ClosedLoop -> mode.concurrency
             is LoadMode.OpenLoop -> mode.maxConcurrency
         }
-        val workerThreads = Runtime.getRuntime().availableProcessors()
-            .coerceAtLeast(1)
-            .coerceAtMost(maxConnections)
+        val requestedIoThreads = spec.spec.http.ioThreads
+        val workerThreads = (if (requestedIoThreads > 0) {
+            requestedIoThreads
+        } else {
+            Runtime.getRuntime().availableProcessors().coerceAtLeast(1)
+        }).coerceIn(1, maxConnections)
 
         val useHttp2Path = spec.spec.http.version == HttpVersion.HTTP_2 ||
             (spec.spec.http.version == HttpVersion.AUTO && spec.url.isTls)
@@ -151,13 +154,13 @@ internal class NettyLoadDriver(
 
         var pacerThread: Thread? = null
         try {
-            for (slot in slots) {
-                slot.start()
-            }
-
             if (!hasWarmup && !stopSignal.isStopped) {
                 measurementStartNs.set(System.nanoTime())
                 onWarmupFinished()
+            }
+
+            for (slot in slots) {
+                slot.start()
             }
 
             if (spec.spec.mode is LoadMode.OpenLoop) {

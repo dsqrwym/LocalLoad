@@ -21,9 +21,9 @@ public data class HttpOptions(
     public val connectTimeoutMs: Long = EngineConstants.DEFAULT_CONNECT_TIMEOUT_MS,
     public val requestTimeoutMs: Long = EngineConstants.DEFAULT_REQUEST_TIMEOUT_MS,
     public val keepAlive: Boolean = true,
-    public val keepAliveDurationMs: Long = EngineConstants.DEFAULT_KEEP_ALIVE_DURATION_MS,
     public val compression: Boolean = false,
     public val followRedirects: Boolean = false,
     public val allowInsecureTls: Boolean = false,
     public val pipeliningFactor: Int = 1,
+    public val ioThreads: Int = 0,
 )

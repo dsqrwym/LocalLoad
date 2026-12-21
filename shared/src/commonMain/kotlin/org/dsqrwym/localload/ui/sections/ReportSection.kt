@@ -85,6 +85,7 @@ import org.dsqrwym.localload.shared.resources.tooltip_wire_bytes
 import org.dsqrwym.localload.ui.components.FluentDivider
 import org.dsqrwym.localload.ui.components.FluentTooltip
 import org.dsqrwym.localload.ui.components.PercentileCurveCard
+import org.dsqrwym.localload.ui.components.httpVersionLabel
 import org.dsqrwym.localload.ui.theme.ChartColors
 import org.dsqrwym.localload.viewmodel.ExportFormat
 import org.jetbrains.compose.resources.stringResource
@@ -117,7 +118,7 @@ fun ReportSection(
         runCatching { ReportExporter.extractPercentileSeries(report) }.getOrDefault(emptyList())
     }
     val rawSummary = remember(report.id, report.histogramV2Base64) {
-        ReportExporter.toAutocannonText(report)
+        HumanFormatter.toAutocannonText(report)
     }
 
     val pageScroll = rememberScrollState()
@@ -150,10 +151,11 @@ fun ReportSection(
                             text = "${report.method.name} ${report.url}",
                             style = FluentTheme.typography.subtitle,
                         )
+                        val versionText = httpVersionLabel(report.httpVersionUsed)
                         val meta = buildString {
                             append(report.engineName)
                             append(" • ")
-                            append(report.httpVersionUsed.name)
+                            append(versionText)
                             append(" • ")
                             append(HumanFormatter.formatTimestamp(report.startedAtEpochMs))
                             if (!configSummary.isNullOrBlank()) {

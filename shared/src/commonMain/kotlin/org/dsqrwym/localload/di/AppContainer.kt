@@ -16,10 +16,17 @@ import org.dsqrwym.localload.viewmodel.LoadTestViewModel
  * 极简手动依赖装配容器：在平台入口创建一次并传入 App()，严禁在 @Composable 内裸建。
  */
 class AppContainer(
-    val platformBridge: PlatformBridge = createDefaultPlatformBridge(),
-    val capabilities: EngineCapabilities = currentEngineCapabilities(),
+    val platformBridge: PlatformBridge,
+    val capabilities: EngineCapabilities,
     dispatcher: CoroutineDispatcher = Dispatchers.Default,
 ) {
+    constructor(
+        platformBridge: PlatformBridge = createDefaultPlatformBridge(),
+    ) : this(
+        platformBridge = platformBridge,
+        capabilities = currentEngineCapabilities(),
+    )
+
     private val appScope = CoroutineScope(SupervisorJob() + dispatcher)
     val historyStore: HistoryStore = HistoryStore(platformBridge)
     val settingsStore: SettingsStore = SettingsStore(platformBridge)

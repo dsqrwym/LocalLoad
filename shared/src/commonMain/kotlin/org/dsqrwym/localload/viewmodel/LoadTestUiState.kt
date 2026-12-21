@@ -89,6 +89,7 @@ data class LoadTestFormState(
     val followRedirects: Boolean = false,
     val allowInsecureTls: Boolean = false,
     val pipeliningText: String = "1",
+    val ioThreadsText: String = "0",
     val connectTimeoutMsText: String = "3000",
     val requestTimeoutMsText: String = "10000",
     val autoStopOnError: Boolean = false,
@@ -106,7 +107,6 @@ enum class BannerSeverity {
 
 enum class BannerMessageKey {
     COPIED,
-    EXPORTED,
     EXPORTED_TO,
     IMPORTED,
     IMPORT_FAILED,
@@ -121,6 +121,7 @@ data class FeedbackBanner(
     val severity: BannerSeverity,
     val messageKey: BannerMessageKey,
     val argument: String? = null,
+    val id: Long = 0L,
 )
 
 sealed interface TransferDialogState {
@@ -135,7 +136,6 @@ sealed interface TransferDialogState {
 }
 
 enum class ExportFormat(val extension: String) {
-    TEXT("txt"),
     HGRM("hgrm"),
     CSV("csv"),
     JSON("json"),
@@ -165,16 +165,4 @@ data class MainUiState(
             sessionState is SessionState.WarmingUp ||
             sessionState is SessionState.Running ||
             sessionState is SessionState.Stopping
-
-    val runSummaries: Map<String, String>
-        get() = buildMap {
-            for (entry in history) {
-                entry.configSummary?.takeIf { it.isNotBlank() }?.let { put(entry.report.id, it) }
-            }
-            val active = activeReport
-            val activeSummary = activeConfigSummary
-            if (active != null && !activeSummary.isNullOrBlank()) {
-                put(active.id, activeSummary)
-            }
-        }
 }

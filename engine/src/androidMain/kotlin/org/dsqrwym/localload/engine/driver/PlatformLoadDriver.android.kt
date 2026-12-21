@@ -23,7 +23,7 @@ private object AndroidNettyTransportConfig : NettyTransportConfig {
         buildJdkClientSslContext(allowInsecureTls, httpVersion)
 }
 
-internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
+private class AndroidPlatformLoadDriver : LoadDriver {
     private val delegate = NettyLoadDriver(AndroidNettyTransportConfig)
 
     override val capabilities: EngineCapabilities = EngineCapabilities(
@@ -48,3 +48,5 @@ internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
         delegate.execute(spec, sink, onWarmupFinished, stopSignal)
     }
 }
+
+internal actual fun createPlatformLoadDriver(): LoadDriver = AndroidPlatformLoadDriver()

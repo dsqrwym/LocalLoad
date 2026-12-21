@@ -11,7 +11,6 @@ import java.net.SocketTimeoutException
 import java.net.UnknownHostException
 import java.nio.channels.ClosedChannelException
 import java.nio.channels.UnresolvedAddressException
-import java.util.Locale
 import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import javax.net.ssl.SSLException
@@ -35,7 +34,7 @@ internal fun mapNettyError(cause: Throwable): RequestErrorKind {
             is DecoderException, is CorruptedFrameException -> return RequestErrorKind.PROTOCOL_ERROR
             is ClosedChannelException -> return RequestErrorKind.CONNECTION_RESET
             is IOException -> {
-                val message = current.message?.lowercase(Locale.ROOT)
+                val message = current.message?.lowercase()
                 if (
                     message != null && (
                         "reset" in message ||

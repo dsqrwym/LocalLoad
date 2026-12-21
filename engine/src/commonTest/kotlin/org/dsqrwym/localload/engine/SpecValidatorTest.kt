@@ -121,8 +121,8 @@ class SpecValidatorTest {
                 http = HttpOptions(
                     connectTimeoutMs = 0L,
                     requestTimeoutMs = -5L,
-                    keepAliveDurationMs = -1L,
                     pipeliningFactor = 0,
+                    ioThreads = -1,
                 ),
                 thresholds = StopThresholds(autoStopOnError = true, maxErrorRate = 1.5),
             )
@@ -134,8 +134,8 @@ class SpecValidatorTest {
         assertTrue(ValidationErrorCode.INVALID_WARMUP in codes)
         assertTrue(ValidationErrorCode.INVALID_SAMPLE_INTERVAL in codes)
         assertTrue(ValidationErrorCode.INVALID_TIMEOUT in codes)
-        assertTrue(ValidationErrorCode.INVALID_KEEP_ALIVE_DURATION in codes)
         assertTrue(ValidationErrorCode.INVALID_PIPELINING_FACTOR in codes)
+        assertTrue(ValidationErrorCode.INVALID_IO_THREADS in codes)
         assertTrue(ValidationErrorCode.INVALID_ERROR_RATE in codes)
     }
 }

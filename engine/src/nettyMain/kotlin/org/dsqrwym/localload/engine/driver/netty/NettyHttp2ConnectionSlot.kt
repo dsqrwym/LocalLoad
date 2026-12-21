@@ -8,14 +8,7 @@ import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelInboundHandlerAdapter
 import io.netty.channel.ChannelInitializer
 import io.netty.channel.EventLoop
-import io.netty.channel.SimpleChannelInboundHandler
 import io.netty.channel.socket.SocketChannel
-import io.netty.handler.codec.http.HttpContent
-import io.netty.handler.codec.http.HttpContentDecompressor
-import io.netty.handler.codec.http.HttpObject
-import io.netty.handler.codec.http.HttpResponse
-import io.netty.handler.codec.http.HttpUtil
-import io.netty.handler.codec.http.LastHttpContent
 import io.netty.handler.codec.http2.DefaultHttp2Connection
 import io.netty.handler.codec.http2.DelegatingDecompressorFrameListener
 import io.netty.handler.codec.http2.Http2ConnectionHandler
@@ -27,7 +20,6 @@ import io.netty.handler.codec.http2.Http2Settings
 import io.netty.handler.ssl.ApplicationProtocolNames
 import io.netty.handler.ssl.ApplicationProtocolNegotiationHandler
 import io.netty.handler.ssl.SslContext
-import io.netty.handler.ssl.SslHandshakeCompletionEvent
 import io.netty.util.collection.IntObjectHashMap
 import io.netty.util.concurrent.ScheduledFuture
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
@@ -42,7 +34,7 @@ import java.util.concurrent.TimeUnit
 
 /**
  * EventLoop 绑定的无锁 HTTP/2 多路复用连接槽（避免 Http2MultiplexHandler 的每流子 Channel 分配）。
- * 在 TLS + AUTO 模式下，若 ALPN 协商为 HTTP/1.1 则在同一连接上透明回退至 HTTP/1.1 零拷贝管线。
+ * 在 TLS + AUTO 模式下，若 ALPN 协商为 HTTP/1.1 则在同一连接上透明委托 [NettyAlpnHttp1Fallback]。
  */
 internal class NettyHttp2ConnectionSlot(
     val eventLoop: EventLoop,
@@ -78,18 +70,6 @@ internal class NettyHttp2ConnectionSlot(
     private var h2Ctx: ChannelHandlerContext? = null
     private var usingHttp1Fallback = false
 
-    // HTTP/1.1 fallback state (only used when AUTO ALPN negotiates http/1.1)
-    private val h1Capacity = spec.spec.http.pipeliningFactor.coerceAtLeast(1)
-    private val h1StartNsRing = LongArray(h1Capacity)
-    private val h1ExpectedRing = LongArray(h1Capacity)
-    private val h1WarmupRing = BooleanArray(h1Capacity)
-    private var h1Head = 0
-    private var h1Tail = 0
-    private var h1InFlight = 0
-    private var h1Status = 0
-    private var h1Bytes = 0L
-    private var h1CloseAfter = false
-
     private var connectInProgress = false
     private var pendingOpenLoopDispatch = false
     private var pendingExpectedIntervalNs = 0L
@@ -101,6 +81,45 @@ internal class NettyHttp2ConnectionSlot(
     private var shuttingDown = false
     private var finished = false
     private var isReportedIdle = false
+
+    private val h1Fallback = NettyAlpnHttp1Fallback(
+        capacity = if (keepAliveEnabled) desiredMaxStreams else 1,
+        keepAliveEnabled = keepAliveEnabled,
+        isHeadMethod = isHeadMethod,
+        compressionEnabled = compressionEnabled,
+        requestTimeoutNs = requestTimeoutNs,
+        http1RequestTemplate = http1RequestTemplate,
+        wireCounter = wireCounter,
+        sink = sink,
+        budget = budget,
+        isOpenLoop = isOpenLoop,
+        isStopping = { shuttingDown || stopSignal.isStopped },
+        consumePendingOpenLoop = {
+            if (pendingOpenLoopDispatch) {
+                val expected = pendingExpectedIntervalNs
+                val warmup = pendingStartedDuringWarmup
+                pendingOpenLoopDispatch = false
+                pendingExpectedIntervalNs = 0L
+                pendingStartedDuringWarmup = false
+                expected to warmup
+            } else {
+                null
+            }
+        },
+        onEnsureWatchdog = {
+            if (timeoutFuture == null) {
+                armTimeoutWatchdog(requestTimeoutNs)
+            }
+        },
+        onCancelWatchdog = ::cancelTimeoutWatchdog,
+        onRearmWatchdog = ::armTimeoutWatchdog,
+        onMarkNeedsFlush = { needsFlush = true },
+        onFlushIfNeeded = ::flushIfNeeded,
+        onSetActiveChannel = { activeChannel = it },
+        onMarkIdle = ::markIdle,
+        onMarkFinished = ::markFinished,
+        onChannelInactive = ::onChannelInactive,
+    )
 
     private val effectiveMaxStreams: Int
         get() = minOf(desiredMaxStreams, serverMaxConcurrentStreams).coerceAtLeast(1)
@@ -133,7 +152,7 @@ internal class NettyHttp2ConnectionSlot(
                 return@execute
             }
             if (usingHttp1Fallback) {
-                writeH1Request(channel, expectedIntervalNs, startedDuringWarmup)
+                h1Fallback.writeRequest(channel, expectedIntervalNs, startedDuringWarmup)
                 flushIfNeeded(channel)
             } else {
                 val handler = h2Handler
@@ -155,7 +174,7 @@ internal class NettyHttp2ConnectionSlot(
 
     override fun finishWhenIdle() {
         eventLoop.execute {
-            val totalInFlight = if (usingHttp1Fallback) h1InFlight else activeStreams.size
+            val totalInFlight = if (usingHttp1Fallback) h1Fallback.inFlight else activeStreams.size
             if (totalInFlight == 0 && !pendingOpenLoopDispatch) {
                 shuttingDown = true
                 cancelTimers()
@@ -210,7 +229,8 @@ internal class NettyHttp2ConnectionSlot(
                                 if (ApplicationProtocolNames.HTTP_2 == protocol) {
                                     installHttp2Pipeline(ctx.channel())
                                 } else if (!strictHttp2 && ApplicationProtocolNames.HTTP_1_1 == protocol) {
-                                    installHttp1FallbackPipeline(ctx.channel())
+                                    usingHttp1Fallback = true
+                                    h1Fallback.installPipeline(ctx.channel())
                                 } else {
                                     recordNegotiationFailure(ctx, connectStartNs, RequestErrorKind.PROTOCOL_ERROR)
                                 }
@@ -305,13 +325,14 @@ internal class NettyHttp2ConnectionSlot(
         val connection = DefaultHttp2Connection(false)
         val rawListener = ClientFrameListener()
         val frameListener = if (compressionEnabled) {
-            DelegatingDecompressorFrameListener(connection, rawListener)
+            DelegatingDecompressorFrameListener(connection, rawListener, 0)
         } else {
             rawListener
         }
         val handler = Http2ConnectionHandlerBuilder()
             .connection(connection)
             .frameListener(frameListener)
+            .initialSettings(Http2Settings().initialWindowSize(H2_INITIAL_WINDOW_SIZE))
             .gracefulShutdownTimeoutMillis(H2_GRACEFUL_SHUTDOWN_MS)
             .build()
         h2Handler = handler
@@ -467,132 +488,6 @@ internal class NettyHttp2ConnectionSlot(
         cancelTimeoutWatchdog()
     }
 
-    private fun installHttp1FallbackPipeline(channel: Channel) {
-        usingHttp1Fallback = true
-        val pipeline = channel.pipeline()
-        pipeline.addLast(wireCounter)
-        pipeline.addLast(LoadHttpResponseDecoder(isHeadMethod))
-        if (compressionEnabled) {
-            pipeline.addLast(HttpContentDecompressor())
-        }
-        pipeline.addLast(H1FallbackHandler())
-        if (channel.isActive) {
-            onH1Ready(channel)
-        }
-    }
-
-    private fun onH1Ready(channel: Channel) {
-        if (shuttingDown || stopSignal.isStopped) {
-            channel.close()
-            markFinished()
-            return
-        }
-        activeChannel = channel
-        if (isOpenLoop) {
-            if (pendingOpenLoopDispatch) {
-                val expected = pendingExpectedIntervalNs
-                val warmup = pendingStartedDuringWarmup
-                pendingOpenLoopDispatch = false
-                pendingExpectedIntervalNs = 0L
-                pendingStartedDuringWarmup = false
-                writeH1Request(channel, expected, warmup)
-                flushIfNeeded(channel)
-            } else {
-                markIdle()
-            }
-        } else {
-            fillH1Pipeline(channel)
-            flushIfNeeded(channel)
-        }
-    }
-
-    private fun fillH1Pipeline(channel: Channel) {
-        while (!shuttingDown && !stopSignal.isStopped && channel.isActive && h1InFlight < h1Capacity) {
-            val warmup = budget.isWarmupActive
-            if (!budget.tryAcquire()) {
-                if (h1InFlight == 0) {
-                    channel.close()
-                    markFinished()
-                }
-                return
-            }
-            writeH1Request(channel, expectedIntervalNs = 0L, startedDuringWarmup = warmup)
-        }
-    }
-
-    private fun writeH1Request(channel: Channel, expectedIntervalNs: Long, startedDuringWarmup: Boolean) {
-        h1StartNsRing[h1Tail] = System.nanoTime()
-        h1ExpectedRing[h1Tail] = expectedIntervalNs
-        h1WarmupRing[h1Tail] = startedDuringWarmup
-        h1Tail = (h1Tail + 1) % h1Capacity
-        h1InFlight++
-        if (timeoutFuture == null) {
-            armTimeoutWatchdog(requestTimeoutNs)
-        }
-        channel.write(http1RequestTemplate.retainedDuplicate(), channel.voidPromise())
-        needsFlush = true
-    }
-
-    private fun onH1Response(ctx: ChannelHandlerContext, msg: HttpObject) {
-        if (msg is HttpResponse) {
-            if (h1InFlight == 0) {
-                ctx.close()
-                return
-            }
-            h1Status = msg.status().code()
-            h1Bytes = 0L
-            h1CloseAfter = !keepAliveEnabled || !HttpUtil.isKeepAlive(msg)
-        }
-        if (msg is HttpContent) {
-            h1Bytes += msg.content().readableBytes()
-        }
-        if (msg is LastHttpContent) {
-            if (h1InFlight == 0) {
-                ctx.close()
-                return
-            }
-            val startNs = h1StartNsRing[h1Head]
-            val expected = h1ExpectedRing[h1Head]
-            val warmup = h1WarmupRing[h1Head]
-            h1Head = (h1Head + 1) % h1Capacity
-            h1InFlight--
-            val statusCode = h1Status
-            val bytesRead = h1Bytes
-            val shouldClose = h1CloseAfter
-            h1Status = 0
-            h1Bytes = 0L
-            h1CloseAfter = false
-
-            if (!warmup) {
-                sink.onSuccess(System.nanoTime() - startNs, statusCode, bytesRead, expected)
-            }
-            if (shouldClose) {
-                ctx.close()
-            } else if (isOpenLoop) {
-                if (h1InFlight == 0 && !shuttingDown && !stopSignal.isStopped) {
-                    if (budget.hasRemaining()) markIdle() else markFinished()
-                }
-            } else {
-                fillH1Pipeline(ctx.channel())
-            }
-        }
-    }
-
-    private fun failAllH1(errorKind: RequestErrorKind) {
-        val nowNs = System.nanoTime()
-        while (h1InFlight > 0) {
-            val startNs = h1StartNsRing[h1Head]
-            val expected = h1ExpectedRing[h1Head]
-            val warmup = h1WarmupRing[h1Head]
-            h1Head = (h1Head + 1) % h1Capacity
-            h1InFlight--
-            if (!warmup) {
-                sink.onError(nowNs - startNs, errorKind, expected)
-            }
-        }
-        cancelTimeoutWatchdog()
-    }
-
     private fun onChannelInactive() {
         activeChannel = null
         h2Handler = null
@@ -601,15 +496,13 @@ internal class NettyHttp2ConnectionSlot(
         cancelTimeoutWatchdog()
         if (!shuttingDown && !stopSignal.isStopped) {
             if (usingHttp1Fallback) {
-                if (h1InFlight > 0) failAllH1(RequestErrorKind.CONNECTION_RESET)
+                if (h1Fallback.inFlight > 0) h1Fallback.failAll(RequestErrorKind.CONNECTION_RESET)
             } else if (!activeStreams.isEmpty()) {
                 failAllH2Streams(RequestErrorKind.CONNECTION_RESET)
             }
         } else {
             activeStreams.clear()
-            h1Head = 0
-            h1Tail = 0
-            h1InFlight = 0
+            h1Fallback.clear()
         }
         if (shuttingDown || stopSignal.isStopped) {
             markFinished()
@@ -635,29 +528,7 @@ internal class NettyHttp2ConnectionSlot(
                 val channel = activeChannel
                 val nowNs = System.nanoTime()
                 if (usingHttp1Fallback) {
-                    if (h1InFlight == 0) {
-                        if (channel != null && channel.isActive) {
-                            armTimeoutWatchdog(requestTimeoutNs)
-                        }
-                        return@schedule
-                    }
-                    val elapsedNs = nowNs - h1StartNsRing[h1Head]
-                    if (elapsedNs >= requestTimeoutNs) {
-                        while (h1InFlight > 0) {
-                            val startNs = h1StartNsRing[h1Head]
-                            val expected = h1ExpectedRing[h1Head]
-                            val warmup = h1WarmupRing[h1Head]
-                            val ageNs = nowNs - startNs
-                            h1Head = (h1Head + 1) % h1Capacity
-                            h1InFlight--
-                            if (!warmup && ageNs >= requestTimeoutNs) {
-                                sink.onError(ageNs, RequestErrorKind.REQUEST_TIMEOUT, expected)
-                            }
-                        }
-                        channel?.close()
-                    } else {
-                        armTimeoutWatchdog((requestTimeoutNs - elapsedNs).coerceAtLeast(NS_PER_MILLISECOND))
-                    }
+                    h1Fallback.checkTimeouts(nowNs, channel)
                     return@schedule
                 }
                 if (activeStreams.isEmpty()) {
@@ -875,43 +746,6 @@ internal class NettyHttp2ConnectionSlot(
         }
     }
 
-    private inner class H1FallbackHandler : SimpleChannelInboundHandler<HttpObject>() {
-        override fun channelActive(ctx: ChannelHandlerContext) {
-            onH1Ready(ctx.channel())
-        }
-
-        override fun channelRead0(ctx: ChannelHandlerContext, msg: HttpObject) {
-            onH1Response(ctx, msg)
-        }
-
-        override fun channelReadComplete(ctx: ChannelHandlerContext) {
-            flushIfNeeded(ctx.channel())
-            ctx.fireChannelReadComplete()
-        }
-
-        override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
-            if (evt is SslHandshakeCompletionEvent && !evt.isSuccess) {
-                if (h1InFlight > 0 && !shuttingDown && !stopSignal.isStopped) {
-                    failAllH1(mapNettyError(evt.cause()))
-                }
-                ctx.close()
-                return
-            }
-            ctx.fireUserEventTriggered(evt)
-        }
-
-        override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
-            if (h1InFlight > 0 && !shuttingDown && !stopSignal.isStopped) {
-                failAllH1(mapNettyError(cause))
-            }
-            ctx.close()
-        }
-
-        override fun channelInactive(ctx: ChannelHandlerContext) {
-            onChannelInactive()
-        }
-    }
-
     private fun parseStatusCode(status: CharSequence?): Int {
         if (status == null || status.length < 3) return 0
         val d0 = status[0] - '0'
@@ -931,4 +765,5 @@ internal class NettyHttp2ConnectionSlot(
 }
 
 private const val DEFAULT_H2_MAX_CONCURRENT_STREAMS = 100
+private const val H2_INITIAL_WINDOW_SIZE = 1_048_576
 private const val H2_GRACEFUL_SHUTDOWN_MS = 2_000L

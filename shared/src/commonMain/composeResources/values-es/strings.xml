@@ -33,7 +33,6 @@
     <string name="action_close">Cerrar</string>
     <string name="action_apply">Aplicar</string>
     <string name="action_cancel">Cancelar</string>
-    <string name="action_save">Guardar</string>
     <string name="action_copy">Copiar</string>
     <string name="action_add_header">Añadir cabecera</string>
     <string name="action_add_step">Añadir escalón</string>
@@ -41,6 +40,7 @@
 
     <string name="section_target">Objetivo y carga</string>
     <string name="section_headers_body">Cabeceras y cuerpo</string>
+    <string name="section_headers_only">Cabeceras</string>
     <string name="section_http_options">HTTP y opciones avanzadas</string>
     <string name="section_presets">Preajustes</string>
     <string name="section_live_metrics">Panel en vivo</string>
@@ -58,19 +58,33 @@
     <string name="tooltip_mode_constant">Envía peticiones a una tasa RPS constante con corrección de omisión coordinada.</string>
     <string name="tooltip_mode_ramp">Aumenta gradualmente el RPS desde el valor inicial hasta el objetivo.</string>
     <string name="tooltip_mode_step">Cambia el RPS objetivo en escalones programados para probar límites de escala.</string>
-    <string name="tooltip_concurrency">Conexiones concurrentes activas (ajustadas automáticamente a 1–100000).</string>
-    <string name="tooltip_max_concurrency">Límite superior de conexiones simultáneas en lazo abierto (1–100000).</string>
+    <string name="tooltip_concurrency">Conexiones TCP concurrentes activas (ajustadas automáticamente a 1–100000). Empieza con 10–100 (autocannon usa 10 por defecto) y sube para localizar el punto de inflexión de latencia.</string>
+    <string name="tooltip_max_concurrency">Límite superior de conexiones simultáneas en lazo abierto (1–100000). Ajústalo lo bastante alto para sostener el RPS objetivo ante picos de latencia.</string>
     <string name="tooltip_target_rps">Peticiones por segundo objetivo (0.1–10000000).</string>
-    <string name="tooltip_warmup">Segundos para calentar conexiones y JIT antes de medir (0–3600).</string>
-    <string name="tooltip_pipelining">Factor de pipelining HTTP/1.1 o flujos concurrentes máx. en HTTP/2 (1–64).</string>
-    <string name="tooltip_keep_alive">Reutiliza conexiones TCP entre peticiones para medir rendimiento estable.</string>
-    <string name="tooltip_compression">Envía Accept-Encoding: gzip, deflate para probar respuestas comprimidas.</string>
-    <string name="tooltip_insecure_tls">Omite la verificación TLS para servidores locales con certificados autofirmados.</string>
+    <string name="tooltip_ramp_up_sec">Duración en segundos para subir linealmente de RPS inicial a RPS objetivo (1–86400).</string>
+    <string name="tooltip_step_at_sec">Segundo transcurrido en que se activa el RPS de este escalón (0–86400).</string>
+    <string name="tooltip_step_rps">RPS objetivo aplicado al alcanzar el tiempo de este escalón (0–10000000).</string>
+    <string name="tooltip_duration_sec">Duración total de medición tras el calentamiento (1–86400 s; autocannon usa 10 s por defecto).</string>
+    <string name="tooltip_total_requests">Total de peticiones medidas antes de detenerse (1–100000000), sin contar el calentamiento.</string>
+    <string name="tooltip_warmup">Segundos para calentar conexiones, TLS y JIT antes de medir (0–3600). Usa 2–5 s para pruebas estables; 0 omite el calentamiento.</string>
+    <string name="tooltip_http_version">Modo de protocolo HTTP. HTTP/1.1 usa una conexión por trabajador (pipelining opcional en lazo cerrado). HTTP/2 multiplexa flujos concurrentes por conexión. Automático negocia HTTP/2 vía ALPN en HTTPS y usa HTTP/1.1 en HTTP plano.</string>
+    <string name="tooltip_pipelining_h1">Factor de pipelining HTTP/1.1 (1–64, valor por defecto en autocannon: 1). Mantén 1 para pruebas realistas: los navegadores modernos lo deshabilitan, valores &gt; 1 provocan bloqueo FIFO head-of-line e inflan la latencia de cola, y proxies o APIs no idempotentes pueden rechazarlo. Súbelo solo para pruebas sintéticas GET de RPS máximo.</string>
+    <string name="tooltip_max_streams_h2">Máximo de flujos multiplexados HTTP/2 concurrentes por conexión (1–64). A diferencia del pipelining HTTP/1.1, los flujos responden de forma independiente (limitado por SETTINGS del servidor). En vuelo máx. ≈ conexiones × flujos.</string>
+    <string name="tooltip_pipelining_auto">Límite en vuelo por conexión (1–64). Usa flujos HTTP/2 si ALPN negocia h2 o pipelining HTTP/1.1 al hacer fallback. Mantén 1 si es posible fallback a HTTP/1.1 y buscas latencia realista.</string>
+    <string name="tooltip_max_streams_alpn">Máximo de flujos HTTP/2 concurrentes si ALPN negocia h2 (1–64). Si hay fallback a HTTP/1.1, este modo envía 1 petición por conexión.</string>
+    <string name="tooltip_keep_alive">Reutiliza conexiones TCP entre peticiones (recomendado: activado). Desactivarlo mide el coste de handshake TCP/TLS y desactiva el pipelining HTTP/1.1.</string>
+    <string name="tooltip_compression">Envía Accept-Encoding: gzip, deflate para probar respuestas comprimidas (desactivado por defecto para igualar autocannon).</string>
+    <string name="tooltip_follow_redirects">Sigue redirecciones 3xx hasta 5 saltos (desactivado por defecto para medir respuestas 3xx directamente). Aún no soportado en rutas HTTP/2 ni Auto HTTPS (ALPN).</string>
+    <string name="tooltip_insecure_tls">Omite la verificación TLS para servidores locales HTTPS con certificados autofirmados. Nunca lo uses en producción.</string>
+    <string name="tooltip_connect_timeout_ms">Espera máxima en milisegundos para establecer conexión TCP/TLS (1–300000; defecto: 3000 ms).</string>
+    <string name="tooltip_request_timeout_ms">Espera máxima en milisegundos por respuesta completa antes de registrar REQUEST_TIMEOUT (1–300000; defecto: 10000 ms, igual que autocannon).</string>
+    <string name="tooltip_io_threads">Hilos de E/S del EventLoop de Netty (0 = automático usando núcleos lógicos; 1–1024). En CPUs con hyper-threading o al compartir equipo con el servidor, limitarlo a los núcleos físicos reduce la latencia de cola.</string>
+    <string name="tooltip_max_error_rate_pct">Aborta la prueba automáticamente si la tasa de error supera este porcentaje (0–100%).</string>
     <string name="tooltip_wire_bytes">Bytes sin procesar recibidos en el socket (cabeceras + cuerpo comprimido), igual que autocannon.</string>
     <string name="tooltip_body_bytes">Bytes del cuerpo HTTP decodificado tras la descompresión.</string>
     <string name="tooltip_auto_stop">Detiene la prueba automáticamente si la tasa de error supera el umbral.</string>
     <string name="tooltip_start">Iniciar una nueva prueba (los números se ajustan automáticamente al rango válido).</string>
-    <string name="tooltip_stop">Detener la prueba de forma segura y conservar las métricas obtenidas.</string>
+    <string name="tooltip_stop">Detener la prueba activa de inmediato y cancelarla (no se guarda ningún informe).</string>
     <string name="tooltip_set_baseline">Fijar este informe como línea base para comparar.</string>
     <string name="tooltip_compare">Abrir este informe en la vista Comparar frente a la línea base.</string>
     <string name="tooltip_copy_summary">Copiar la tabla resumen estilo autocannon Unicode al portapapeles.</string>
@@ -79,7 +93,7 @@
     <string name="tooltip_export_json">Exportar informe completo y histograma V2 en JSON.</string>
     <string name="tooltip_quick_guide">Guía rápida y alineación con autocannon</string>
     <string name="guide_title">Guía de medición</string>
-    <string name="guide_body">Lazo cerrado mantiene N conexiones enviando peticiones continuamente (equivalente a autocannon -c N -p P). Lazo abierto programa envíos por RPS con corrección de omisión coordinada. Wire cuenta cabeceras y carga útil sin procesar; los errores de transporte/tiempo de espera no contaminan la latencia HTTP ni Req/Sec.</string>
+    <string name="guide_body">Lazo cerrado mantiene N conexiones enviando peticiones continuamente (equivalente a autocannon -c N -p P; en HTTP/1.1 realista mantén pipelining en 1 porque los navegadores lo desactivan y &gt;1 causa bloqueo FIFO). Lazo abierto programa envíos por RPS con corrección de omisión coordinada. Wire cuenta cabeceras y carga útil sin procesar; los errores de transporte/tiempo de espera no contaminan la latencia HTTP ni Req/Sec.</string>
 
     <string name="field_url">URL de destino</string>
     <string name="field_url_placeholder">http://127.0.0.1:8080/api</string>
@@ -110,13 +124,20 @@
     <string name="field_body">Cuerpo</string>
     <string name="field_body_placeholder">Carga opcional JSON o texto plano</string>
     <string name="field_http_version">Versión HTTP</string>
+    <string name="http_version_auto">Auto (HTTPS → HTTP/2)</string>
+    <string name="http_version_1_1">HTTP/1.1</string>
+    <string name="http_version_2">HTTP/2</string>
     <string name="field_keep_alive">Keep-Alive</string>
     <string name="field_compression">Compresión (gzip / deflate)</string>
     <string name="field_follow_redirects">Seguir redirecciones</string>
     <string name="field_insecure_tls">Permitir TLS inseguro</string>
-    <string name="field_pipelining">Pipelining / Flujos máx.</string>
+    <string name="field_pipelining_h1">Pipelining HTTP/1.1</string>
+    <string name="field_max_streams_h2">Flujos concurrentes máx. HTTP/2</string>
+    <string name="field_pipelining_auto">Flujos / Pipelining (ALPN)</string>
+    <string name="field_max_streams_alpn">Flujos máx. HTTP/2 (ALPN)</string>
     <string name="field_connect_timeout_ms">Tiempo conexión (ms)</string>
     <string name="field_request_timeout_ms">Tiempo petición (ms)</string>
+    <string name="field_io_threads">Hilos de E/S (0 = Auto)</string>
     <string name="field_auto_stop_error">Detener por tasa de error</string>
     <string name="field_max_error_rate_pct">Error máx. (%)</string>
     <string name="field_preset_name">Nombre del preajuste</string>
@@ -126,6 +147,8 @@
     <string name="field_select_preset">Seleccionar preajuste</string>
 
     <string name="hint_option_unsupported">Deshabilitado por las capacidades del motor actual.</string>
+    <string name="hint_h2_redirects_unsupported">El seguimiento de redirecciones aún no está soportado en rutas HTTP/2 ni Auto HTTPS (ALPN).</string>
+    <string name="hint_header_count">%1$d cabecera(s)</string>
     <string name="hint_co_corrected">Corrección de omisión coordinada activa</string>
     <string name="hint_baseline_badge">BASE</string>
     <string name="hint_wire_unsupported">No disponible en Web Fetch (solo Body)</string>
@@ -198,7 +221,6 @@
     <string name="limitation_system_http_version">La versión HTTP la negocia automáticamente Darwin NSURLSession.</string>
 
     <string name="msg_copied">Copiado al portapapeles.</string>
-    <string name="msg_exported">Exportado correctamente.</string>
     <string name="msg_exported_to">Guardado en %1$s</string>
     <string name="msg_imported">Se importaron %1$d registro(s).</string>
     <string name="msg_import_failed">Error al importar: %1$s</string>
@@ -219,8 +241,8 @@
     <string name="err_invalid_request_count">El total de peticiones debe ser mayor que 0.</string>
     <string name="err_invalid_warmup">El calentamiento debe ser mayor o igual a 0.</string>
     <string name="err_invalid_timeout">El tiempo de espera debe ser mayor que 0 ms.</string>
-    <string name="err_invalid_keep_alive_duration">La duración Keep-Alive debe ser mayor o igual a 0.</string>
     <string name="err_invalid_pipelining_factor">Pipelining / flujos debe estar entre 1 y 64.</string>
+    <string name="err_invalid_io_threads">Los hilos de E/S deben estar entre 0 (auto) y 1024.</string>
     <string name="err_invalid_error_rate">El error máximo debe estar entre 0 y 100%.</string>
     <string name="err_invalid_rate_spec">Revisa los valores RPS y rampa/escalón (finitos y positivos).</string>
     <string name="err_invalid_sample_interval">El intervalo de muestreo debe ser al menos 100 ms.</string>

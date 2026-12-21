@@ -3,25 +3,11 @@ package org.dsqrwym.localload.engine
 import io.netty.bootstrap.ServerBootstrap
 import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
-import io.netty.channel.Channel
-import io.netty.channel.ChannelFutureListener
-import io.netty.channel.ChannelHandlerContext
-import io.netty.channel.ChannelInitializer
-import io.netty.channel.ChannelOption
-import io.netty.channel.SimpleChannelInboundHandler
+import io.netty.channel.*
 import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.channel.socket.SocketChannel
 import io.netty.channel.socket.nio.NioServerSocketChannel
-import io.netty.handler.codec.http.DefaultFullHttpResponse
-import io.netty.handler.codec.http.FullHttpRequest
-import io.netty.handler.codec.http.HttpHeaderNames
-import io.netty.handler.codec.http.HttpHeaderValues
-import io.netty.handler.codec.http.HttpMethod as NettyHttpMethod
-import io.netty.handler.codec.http.HttpObjectAggregator
-import io.netty.handler.codec.http.HttpResponseStatus
-import io.netty.handler.codec.http.HttpServerCodec
-import io.netty.handler.codec.http.HttpUtil
-import io.netty.handler.codec.http.HttpVersion as NettyHttpVersion
+import io.netty.handler.codec.http.*
 import io.netty.handler.codec.http2.DefaultHttp2Headers
 import io.netty.handler.codec.http2.Http2ConnectionHandlerBuilder
 import io.netty.handler.codec.http2.Http2EventAdapter
@@ -29,20 +15,12 @@ import io.netty.handler.codec.http2.Http2Headers
 import io.netty.handler.ssl.SslContext
 import io.netty.handler.ssl.SslContextBuilder
 import io.netty.handler.ssl.SslProvider
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.*
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.capabilities.currentEngineCapabilities
+import org.dsqrwym.localload.engine.config.*
 import org.dsqrwym.localload.engine.config.HttpMethod
-import org.dsqrwym.localload.engine.config.HttpOptions
 import org.dsqrwym.localload.engine.config.HttpVersion
-import org.dsqrwym.localload.engine.config.LoadMode
-import org.dsqrwym.localload.engine.config.LoadTestSpec
-import org.dsqrwym.localload.engine.config.StopCondition
-import org.dsqrwym.localload.engine.config.ValidationResult
 import org.dsqrwym.localload.engine.session.LoadTestSession
 import org.dsqrwym.localload.engine.session.SessionState
 import java.net.InetSocketAddress
@@ -55,6 +33,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import io.netty.handler.codec.http.HttpMethod as NettyHttpMethod
+import io.netty.handler.codec.http.HttpVersion as NettyHttpVersion
 
 class AndroidNettyLoadDriverTest {
     private fun runSession(spec: LoadTestSpec): SessionState = runBlocking {
@@ -72,13 +52,13 @@ class AndroidNettyLoadDriverTest {
 
     @Test
     fun exposesAndroidNettyCapabilities() {
-        val caps = currentEngineCapabilities()
-        assertEquals("Netty 4 (Android / NIO)", caps.engineName)
-        assertTrue(caps.supportsWireByteCounts)
-        assertTrue(caps.supportsHttp2)
-        assertTrue(caps.supportsPipelining)
-        assertTrue(caps.supportsKeepAlive)
-        assertTrue(caps.limitations.isEmpty())
+        (val engineName, val supportsKeepAlive, val supportsHttp2, val supportsPipelining, val supportsWireByteCounts, val limitations) = currentEngineCapabilities()
+        assertEquals("Netty 4 (Android / NIO)", engineName)
+        assertTrue(supportsWireByteCounts)
+        assertTrue(supportsHttp2)
+        assertTrue(supportsPipelining)
+        assertTrue(supportsKeepAlive)
+        assertTrue(limitations.isEmpty())
     }
 
     @Test
@@ -189,7 +169,7 @@ private class HostLoopbackServer(
 
     init {
         if (useTls) {
-            val (path, ctx) = createSelfSignedSslContext()
+            val [path, ctx] = createSelfSignedSslContext()
             tempKeystorePath = path
             sslContext = ctx
         } else {
@@ -332,6 +312,11 @@ private class HostLoopbackServer(
         serverChannel.close().syncUninterruptibly()
         boss.shutdownGracefully(0, 2, TimeUnit.SECONDS).syncUninterruptibly()
         workers.shutdownGracefully(0, 2, TimeUnit.SECONDS).syncUninterruptibly()
-        tempKeystorePath?.let { runCatching { Files.deleteIfExists(it) } }
+        tempKeystorePath?.let { path ->
+            try {
+                Files.deleteIfExists(path)
+            } catch (_: java.io.IOException) {
+            }
+        }
     }
 }

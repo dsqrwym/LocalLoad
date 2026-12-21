@@ -1,24 +1,14 @@
 package org.dsqrwym.localload.viewmodel
 
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Job
-import kotlinx.coroutines.cancel
+import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
-import kotlinx.coroutines.launch
 import org.dsqrwym.localload.engine.capabilities.EngineCapabilities
-import org.dsqrwym.localload.engine.config.EngineConstants
 import org.dsqrwym.localload.engine.config.HttpMethod
-import org.dsqrwym.localload.engine.config.HttpOptions
 import org.dsqrwym.localload.engine.config.HttpVersion
-import org.dsqrwym.localload.engine.config.LoadMode
 import org.dsqrwym.localload.engine.config.LoadTestSpec
-import org.dsqrwym.localload.engine.config.RateSpec
-import org.dsqrwym.localload.engine.config.SpecValidator
-import org.dsqrwym.localload.engine.config.StopCondition
-import org.dsqrwym.localload.engine.config.StopThresholds
 import org.dsqrwym.localload.engine.config.ValidationResult
 import org.dsqrwym.localload.engine.metrics.LiveMetricsSnapshot
 import org.dsqrwym.localload.engine.metrics.LoadTestReport
@@ -27,14 +17,9 @@ import org.dsqrwym.localload.engine.metrics.ReportExporter
 import org.dsqrwym.localload.engine.session.LoadTestSession
 import org.dsqrwym.localload.engine.session.SessionState
 import org.dsqrwym.localload.platform.PlatformBridge
-import org.dsqrwym.localload.storage.AppLanguage
-import org.dsqrwym.localload.storage.AppSettings
-import org.dsqrwym.localload.storage.AppThemeMode
-import org.dsqrwym.localload.storage.HistoryEntry
-import org.dsqrwym.localload.storage.HistoryStore
-import org.dsqrwym.localload.storage.RequestPreset
-import org.dsqrwym.localload.storage.SettingsStore
+import org.dsqrwym.localload.storage.*
 import kotlin.time.Clock
+import kotlin.time.Duration.Companion.milliseconds
 
 class LoadTestViewModel(
     private val capabilities: EngineCapabilities,
@@ -43,6 +28,7 @@ class LoadTestViewModel(
     private val platformBridge: PlatformBridge,
     private val scope: CoroutineScope,
     private val clockEpochMs: () -> Long = { Clock.System.now().toEpochMilliseconds() },
+    private val bannerAutoDismissMs: (BannerSeverity) -> Long = ::defaultBannerDismissMs,
 ) {
     private val _uiState = MutableStateFlow(MainUiState(capabilities = capabilities))
     val uiState: StateFlow<MainUiState> = _uiState.asStateFlow()
@@ -51,6 +37,9 @@ class LoadTestViewModel(
     private var activeRunSummary: String? = null
     private var stateCollectorJob: Job? = null
     private var metricsCollectorJob: Job? = null
+    private var bannerDismissJob: Job? = null
+    private var isBannerAutoDismissPaused: Boolean = false
+    private var nextBannerId: Long = 1L
     private var nextRowId: Long = 100L
 
     init {
@@ -59,11 +48,11 @@ class LoadTestViewModel(
 
     private fun loadInitialData() {
         scope.launch {
-            settingsStore.loadSettings().onSuccess { settings ->
+            settingsStore.loadSettings().onSuccess { (val themeMode, val language) ->
                 _uiState.update {
                     it.copy(
-                        themeMode = settings.themeMode,
-                        language = settings.language,
+                        themeMode = themeMode,
+                        language = language,
                     )
                 }
             }
@@ -71,7 +60,8 @@ class LoadTestViewModel(
                 .onSuccess { entries ->
                     _uiState.update { state ->
                         val active = state.activeReport ?: entries.firstOrNull()?.report
-                        val activeSummary = state.activeConfigSummary ?: entries.firstOrNull { it.report.id == active?.id }?.configSummary
+                        val activeSummary = state.activeConfigSummary
+                            ?: entries.firstOrNull { it.report.id == active?.id }?.configSummary
                         val compareCurrent = state.compareCurrentReportId ?: entries.firstOrNull()?.report?.id
                         val baseline = state.baselineReportId ?: entries.getOrNull(1)?.report?.id
                         state.copy(
@@ -98,7 +88,20 @@ class LoadTestViewModel(
     }
 
     fun dismissBanner() {
+        bannerDismissJob?.cancel()
+        bannerDismissJob = null
+        isBannerAutoDismissPaused = false
         _uiState.update { it.copy(banner = null) }
+    }
+
+    fun setBannerAutoDismissPaused(paused: Boolean) {
+        isBannerAutoDismissPaused = paused
+        if (paused) {
+            bannerDismissJob?.cancel()
+            bannerDismissJob = null
+        } else {
+            _uiState.value.banner?.let { scheduleBannerDismiss(it) }
+        }
     }
 
     fun setThemeMode(mode: AppThemeMode) {
@@ -125,56 +128,92 @@ class LoadTestViewModel(
     fun updateModeOption(value: LoadModeOption) = updateForm { copy(modeOption = value, fieldErrors = fieldErrors - "mode") }
     fun updateConcurrency(value: String) = updateForm {
         copy(
-            concurrencyText = sanitizeIntInput(value, MIN_CONCURRENCY, MAX_CONCURRENCY),
+            concurrencyText = LoadTestFormMapper.sanitizeIntInput(
+                value,
+                LoadTestFormMapper.MIN_CONCURRENCY,
+                LoadTestFormMapper.MAX_CONCURRENCY,
+            ),
             fieldErrors = fieldErrors - "mode.concurrency",
         )
     }
     fun updateMaxConcurrency(value: String) = updateForm {
         copy(
-            maxConcurrencyText = sanitizeIntInput(value, MIN_CONCURRENCY, MAX_CONCURRENCY),
+            maxConcurrencyText = LoadTestFormMapper.sanitizeIntInput(
+                value,
+                LoadTestFormMapper.MIN_CONCURRENCY,
+                LoadTestFormMapper.MAX_CONCURRENCY,
+            ),
             fieldErrors = fieldErrors - "mode.maxConcurrency",
         )
     }
     fun updateTargetRps(value: String) = updateForm {
         copy(
-            targetRpsText = sanitizeDecimalInput(value, MIN_POSITIVE_RPS, MAX_RPS),
+            targetRpsText = LoadTestFormMapper.sanitizeDecimalInput(
+                value,
+                LoadTestFormMapper.MIN_POSITIVE_RPS,
+                LoadTestFormMapper.MAX_RPS,
+            ),
             fieldErrors = fieldErrors - "mode.rate.rps",
         )
     }
     fun updateRampStartRps(value: String) = updateForm {
         copy(
-            rampStartRpsText = sanitizeDecimalInput(value, MIN_NON_NEGATIVE_RPS, MAX_RPS),
+            rampStartRpsText = LoadTestFormMapper.sanitizeDecimalInput(
+                value,
+                LoadTestFormMapper.MIN_NON_NEGATIVE_RPS,
+                LoadTestFormMapper.MAX_RPS,
+            ),
             fieldErrors = fieldErrors - "mode.rate.startRps",
         )
     }
     fun updateRampTargetRps(value: String) = updateForm {
         copy(
-            rampTargetRpsText = sanitizeDecimalInput(value, MIN_POSITIVE_RPS, MAX_RPS),
+            rampTargetRpsText = LoadTestFormMapper.sanitizeDecimalInput(
+                value,
+                LoadTestFormMapper.MIN_POSITIVE_RPS,
+                LoadTestFormMapper.MAX_RPS,
+            ),
             fieldErrors = fieldErrors - "mode.rate.targetRps",
         )
     }
     fun updateRampUpSec(value: String) = updateForm {
         copy(
-            rampUpSecText = sanitizeLongInput(value, MIN_DURATION_SEC, MAX_DURATION_SEC),
+            rampUpSecText = LoadTestFormMapper.sanitizeLongInput(
+                value,
+                LoadTestFormMapper.MIN_DURATION_SEC,
+                LoadTestFormMapper.MAX_DURATION_SEC,
+            ),
             fieldErrors = fieldErrors - "mode.rate.rampUpMs",
         )
     }
     fun updateStopOption(value: StopConditionOption) = updateForm { copy(stopOption = value) }
     fun updateDurationSec(value: String) = updateForm {
         copy(
-            durationSecText = sanitizeLongInput(value, MIN_DURATION_SEC, MAX_DURATION_SEC),
+            durationSecText = LoadTestFormMapper.sanitizeLongInput(
+                value,
+                LoadTestFormMapper.MIN_DURATION_SEC,
+                LoadTestFormMapper.MAX_DURATION_SEC,
+            ),
             fieldErrors = fieldErrors - "stopCondition.durationMs",
         )
     }
     fun updateTotalRequests(value: String) = updateForm {
         copy(
-            totalRequestsText = sanitizeLongInput(value, MIN_TOTAL_REQUESTS, MAX_TOTAL_REQUESTS),
+            totalRequestsText = LoadTestFormMapper.sanitizeLongInput(
+                value,
+                LoadTestFormMapper.MIN_TOTAL_REQUESTS,
+                LoadTestFormMapper.MAX_TOTAL_REQUESTS,
+            ),
             fieldErrors = fieldErrors - "stopCondition.count",
         )
     }
     fun updateWarmupSec(value: String) = updateForm {
         copy(
-            warmupSecText = sanitizeLongInput(value, MIN_WARMUP_SEC, MAX_WARMUP_SEC),
+            warmupSecText = LoadTestFormMapper.sanitizeLongInput(
+                value,
+                LoadTestFormMapper.MIN_WARMUP_SEC,
+                LoadTestFormMapper.MAX_WARMUP_SEC,
+            ),
             fieldErrors = fieldErrors - "warmupMs",
         )
     }
@@ -185,26 +224,52 @@ class LoadTestViewModel(
     fun updateAllowInsecureTls(value: Boolean) = updateForm { copy(allowInsecureTls = value) }
     fun updatePipelining(value: String) = updateForm {
         copy(
-            pipeliningText = sanitizeIntInput(value, MIN_PIPELINING, MAX_PIPELINING),
+            pipeliningText = LoadTestFormMapper.sanitizeIntInput(
+                value,
+                LoadTestFormMapper.MIN_PIPELINING,
+                LoadTestFormMapper.MAX_PIPELINING,
+            ),
             fieldErrors = fieldErrors - "http.pipeliningFactor",
+        )
+    }
+    fun updateIoThreads(value: String) = updateForm {
+        copy(
+            ioThreadsText = LoadTestFormMapper.sanitizeIntInput(
+                value,
+                LoadTestFormMapper.MIN_IO_THREADS,
+                LoadTestFormMapper.MAX_IO_THREADS,
+            ),
+            fieldErrors = fieldErrors - "http.ioThreads",
         )
     }
     fun updateConnectTimeoutMs(value: String) = updateForm {
         copy(
-            connectTimeoutMsText = sanitizeLongInput(value, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS),
+            connectTimeoutMsText = LoadTestFormMapper.sanitizeLongInput(
+                value,
+                LoadTestFormMapper.MIN_TIMEOUT_MS,
+                LoadTestFormMapper.MAX_TIMEOUT_MS,
+            ),
             fieldErrors = fieldErrors - "http.connectTimeoutMs",
         )
     }
     fun updateRequestTimeoutMs(value: String) = updateForm {
         copy(
-            requestTimeoutMsText = sanitizeLongInput(value, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS),
+            requestTimeoutMsText = LoadTestFormMapper.sanitizeLongInput(
+                value,
+                LoadTestFormMapper.MIN_TIMEOUT_MS,
+                LoadTestFormMapper.MAX_TIMEOUT_MS,
+            ),
             fieldErrors = fieldErrors - "http.requestTimeoutMs",
         )
     }
     fun updateAutoStopOnError(value: Boolean) = updateForm { copy(autoStopOnError = value) }
     fun updateMaxErrorRatePct(value: String) = updateForm {
         copy(
-            maxErrorRatePctText = sanitizeDecimalInput(value, MIN_ERROR_RATE_PCT, MAX_ERROR_RATE_PCT),
+            maxErrorRatePctText = LoadTestFormMapper.sanitizeDecimalInput(
+                value,
+                LoadTestFormMapper.MIN_ERROR_RATE_PCT,
+                LoadTestFormMapper.MAX_ERROR_RATE_PCT,
+            ),
             fieldErrors = fieldErrors - "thresholds.maxErrorRate",
         )
     }
@@ -228,8 +293,16 @@ class LoadTestViewModel(
     }
 
     fun updateStep(id: Long, atSec: String, rps: String) = updateForm {
-        val cleanAt = sanitizeLongInput(atSec, MIN_STEP_AT_SEC, MAX_STEP_AT_SEC)
-        val cleanRps = sanitizeDecimalInput(rps, MIN_NON_NEGATIVE_RPS, MAX_RPS)
+        val cleanAt = LoadTestFormMapper.sanitizeLongInput(
+            atSec,
+            LoadTestFormMapper.MIN_STEP_AT_SEC,
+            LoadTestFormMapper.MAX_STEP_AT_SEC,
+        )
+        val cleanRps = LoadTestFormMapper.sanitizeDecimalInput(
+            rps,
+            LoadTestFormMapper.MIN_NON_NEGATIVE_RPS,
+            LoadTestFormMapper.MAX_RPS,
+        )
         copy(
             steps = steps.map { if (it.id == id) it.copy(atSec = cleanAt, rps = cleanRps) else it },
             fieldErrors = fieldErrors - "mode.rate.steps",
@@ -238,7 +311,7 @@ class LoadTestViewModel(
 
     fun normalizeFormBounds() {
         _uiState.update { state ->
-            state.copy(form = normalizeForm(state.form))
+            state.copy(form = LoadTestFormMapper.normalizeForm(state.form))
         }
     }
 
@@ -251,36 +324,37 @@ class LoadTestViewModel(
     }
 
     fun saveCurrentAsPreset() {
-        val form = _uiState.value.form
-        val name = form.presetNameText.trim().ifEmpty { form.label.trim().ifEmpty { form.url.trim().take(36) } }
+        (val url, val method, val label, val headers, val bodyText, val modeOption, val concurrencyText, val maxConcurrencyText, val targetRpsText, val rampStartRpsText, val rampTargetRpsText, val rampUpSecText, val stopOption, val durationSecText, val totalRequestsText, val warmupSecText, val httpVersion, val keepAlive, val compression, val followRedirects, val allowInsecureTls, val pipeliningText, val ioThreadsText, val connectTimeoutMsText, val requestTimeoutMsText, val presetNameText) = _uiState.value.form
+        val name = presetNameText.trim().ifEmpty { label.trim().ifEmpty { url.trim().take(36) } }
         if (name.isEmpty()) return
 
         val preset = RequestPreset(
             id = "preset-${clockEpochMs()}-${nextRowId++}",
             name = name,
-            url = form.url.trim(),
-            method = form.method,
-            headers = form.headers.filter { it.name.isNotBlank() }.map { it.name.trim() to it.value },
-            bodyText = form.bodyText,
-            modeOption = form.modeOption.name,
-            concurrency = form.concurrencyText.toIntOrNull() ?: DEFAULT_CONCURRENCY,
-            targetRps = form.targetRpsText.toDoubleOrNull() ?: DEFAULT_TARGET_RPS,
-            rampStartRps = form.rampStartRpsText.toDoubleOrNull() ?: 10.0,
-            rampTargetRps = form.rampTargetRpsText.toDoubleOrNull() ?: DEFAULT_TARGET_RPS,
-            rampUpSec = form.rampUpSecText.toLongOrNull() ?: 10L,
-            maxConcurrency = form.maxConcurrencyText.toIntOrNull() ?: DEFAULT_MAX_CONCURRENCY,
-            stopOption = form.stopOption.name,
-            durationSec = form.durationSecText.toLongOrNull() ?: DEFAULT_DURATION_SEC,
-            totalRequests = form.totalRequestsText.toLongOrNull() ?: 1_000L,
-            warmupSec = form.warmupSecText.toLongOrNull() ?: 0L,
-            httpVersion = form.httpVersion,
-            keepAlive = form.keepAlive,
-            compression = form.compression,
-            followRedirects = form.followRedirects,
-            allowInsecureTls = form.allowInsecureTls,
-            pipeliningFactor = form.pipeliningText.toIntOrNull() ?: 1,
-            connectTimeoutMs = form.connectTimeoutMsText.toLongOrNull() ?: 3_000L,
-            requestTimeoutMs = form.requestTimeoutMsText.toLongOrNull() ?: 10_000L,
+            url = url.trim(),
+            method = method,
+            headers = headers.filter { it.name.isNotBlank() }.map { (val name1 = name, val value) -> name1.trim() to value },
+            bodyText = bodyText,
+            modeOption = modeOption.name,
+            concurrency = concurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_CONCURRENCY,
+            targetRps = targetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
+            rampStartRps = rampStartRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_START_RPS,
+            rampTargetRps = rampTargetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
+            rampUpSec = rampUpSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_UP_SEC,
+            maxConcurrency = maxConcurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_MAX_CONCURRENCY,
+            stopOption = stopOption.name,
+            durationSec = durationSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_DURATION_SEC,
+            totalRequests = totalRequestsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_TOTAL_REQUESTS,
+            warmupSec = warmupSecText.toLongOrNull() ?: 0L,
+            httpVersion = httpVersion,
+            keepAlive = keepAlive,
+            compression = compression,
+            followRedirects = followRedirects,
+            allowInsecureTls = allowInsecureTls,
+            pipeliningFactor = pipeliningText.toIntOrNull() ?: 1,
+            ioThreads = ioThreadsText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_IO_THREADS,
+            connectTimeoutMs = connectTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_CONNECT_TIMEOUT_MS,
+            requestTimeoutMs = requestTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_REQUEST_TIMEOUT_MS,
         )
         val updated = listOf(preset) + _uiState.value.presets.filterNot { it.name == name }
         _uiState.update { it.copy(presets = updated, form = it.form.copy(presetNameText = "")) }
@@ -292,35 +366,36 @@ class LoadTestViewModel(
     }
 
     fun applyPreset(presetId: String) {
-        val preset = _uiState.value.presets.firstOrNull { it.id == presetId } ?: return
-        val modeOption = LoadModeOption.entries.firstOrNull { it.name == preset.modeOption } ?: LoadModeOption.CLOSED_LOOP
-        val stopOption = StopConditionOption.entries.firstOrNull { it.name == preset.stopOption } ?: StopConditionOption.DURATION
+        (val url, val method, val headers, val bodyText, val modeOption1 = modeOption, val concurrency, val targetRps, val rampStartRps, val rampTargetRps, val rampUpSec, val maxConcurrency, val stopOption1 = stopOption, val durationSec, val totalRequests, val warmupSec, val httpVersion, val keepAlive, val compression, val followRedirects, val allowInsecureTls, val pipeliningFactor, val ioThreads, val connectTimeoutMs, val requestTimeoutMs) = _uiState.value.presets.firstOrNull { it.id == presetId } ?: return
+        val modeOption = LoadModeOption.entries.firstOrNull { it.name == modeOption1 } ?: LoadModeOption.CLOSED_LOOP
+        val stopOption = StopConditionOption.entries.firstOrNull { it.name == stopOption1 } ?: StopConditionOption.DURATION
         _uiState.update {
             it.copy(
                 form = it.form.copy(
-                    url = preset.url,
-                    method = preset.method,
-                    headers = preset.headers.map { (k, v) -> HeaderRow(id = nextRowId++, name = k, value = v) },
-                    bodyText = preset.bodyText,
+                    url = url,
+                    method = method,
+                    headers = headers.map { [k, v] -> HeaderRow(id = nextRowId++, name = k, value = v) },
+                    bodyText = bodyText,
                     modeOption = modeOption,
-                    concurrencyText = preset.concurrency.toString(),
-                    targetRpsText = preset.targetRps.toString(),
-                    rampStartRpsText = preset.rampStartRps.toString(),
-                    rampTargetRpsText = preset.rampTargetRps.toString(),
-                    rampUpSecText = preset.rampUpSec.toString(),
-                    maxConcurrencyText = preset.maxConcurrency.toString(),
+                    concurrencyText = concurrency.toString(),
+                    targetRpsText = targetRps.toString(),
+                    rampStartRpsText = rampStartRps.toString(),
+                    rampTargetRpsText = rampTargetRps.toString(),
+                    rampUpSecText = rampUpSec.toString(),
+                    maxConcurrencyText = maxConcurrency.toString(),
                     stopOption = stopOption,
-                    durationSecText = preset.durationSec.toString(),
-                    totalRequestsText = preset.totalRequests.toString(),
-                    warmupSecText = preset.warmupSec.toString(),
-                    httpVersion = preset.httpVersion,
-                    keepAlive = preset.keepAlive,
-                    compression = preset.compression,
-                    followRedirects = preset.followRedirects,
-                    allowInsecureTls = preset.allowInsecureTls,
-                    pipeliningText = preset.pipeliningFactor.toString(),
-                    connectTimeoutMsText = preset.connectTimeoutMs.toString(),
-                    requestTimeoutMsText = preset.requestTimeoutMs.toString(),
+                    durationSecText = durationSec.toString(),
+                    totalRequestsText = totalRequests.toString(),
+                    warmupSecText = warmupSec.toString(),
+                    httpVersion = httpVersion,
+                    keepAlive = keepAlive,
+                    compression = compression,
+                    followRedirects = followRedirects,
+                    allowInsecureTls = allowInsecureTls,
+                    pipeliningText = pipeliningFactor.toString(),
+                    ioThreadsText = ioThreads.toString(),
+                    connectTimeoutMsText = connectTimeoutMs.toString(),
+                    requestTimeoutMsText = requestTimeoutMs.toString(),
                     fieldErrors = emptyMap(),
                 )
             )
@@ -340,7 +415,7 @@ class LoadTestViewModel(
     fun startTest() {
         if (_uiState.value.isRunning) return
 
-        val normalizedForm = normalizeForm(_uiState.value.form)
+        val normalizedForm = LoadTestFormMapper.normalizeForm(_uiState.value.form)
         _uiState.update { it.copy(form = normalizedForm) }
 
         val spec = buildSpecFromForm(normalizedForm)
@@ -349,28 +424,28 @@ class LoadTestViewModel(
             return
         }
 
-        val sessionResult = LoadTestSession.create(spec = spec, scope = scope, clockEpochMs = clockEpochMs)
-        when (sessionResult) {
+        when (val sessionResult = LoadTestSession.create(spec = spec, scope = scope, clockEpochMs = clockEpochMs)) {
             is ValidationResult.Invalid -> {
                 val mapped = LinkedHashMap<String, FormFieldError>()
-                for (err in sessionResult.errors) {
-                    mapped[err.field] = FormFieldError(
+                for ((val field, val code) in sessionResult.errors) {
+                    mapped[field] = FormFieldError(
                         kind = FormErrorKind.VALIDATION_ERROR,
-                        code = err.code,
+                        code = code,
                     )
                 }
                 _uiState.update {
                     it.copy(
                         form = it.form.copy(fieldErrors = mapped),
-                        banner = FeedbackBanner(BannerSeverity.WARNING, BannerMessageKey.VALIDATION_FAILED),
                     )
                 }
+                postBanner(BannerSeverity.WARNING, BannerMessageKey.VALIDATION_FAILED)
             }
             is ValidationResult.Valid -> {
                 val session = sessionResult.value
                 cancelCollectors()
+                dismissBanner()
                 activeSession = session
-                activeRunSummary = formatConfigSummary(spec)
+                activeRunSummary = LoadTestFormMapper.formatConfigSummary(spec)
 
                 _uiState.update {
                     it.copy(
@@ -378,7 +453,6 @@ class LoadTestViewModel(
                         sessionState = SessionState.Preparing,
                         liveMetrics = LiveMetricsSnapshot.EMPTY,
                         liveChartPoints = emptyList(),
-                        banner = null,
                     )
                 }
 
@@ -401,18 +475,46 @@ class LoadTestViewModel(
         activeSession?.stop()
     }
 
+    internal fun buildSpecFromForm(form: LoadTestFormState): LoadTestSpec? {
+        return when (val result = LoadTestFormMapper.buildSpec(form, capabilities)) {
+            is SpecBuildResult.Success -> result.spec
+            is SpecBuildResult.Failure -> {
+                _uiState.update { it.copy(form = it.form.copy(fieldErrors = result.fieldErrors)) }
+                null
+            }
+        }
+    }
+
     private fun handleSessionState(state: SessionState) {
         if (state is SessionState.Completed) {
             val report = state.report
             val runSummary = activeRunSummary
             cancelCollectors()
             activeSession = null
-            // Expose the completed report immediately so the result table renders without waiting for disk I/O.
-            _uiState.update {
-                it.copy(
+            // Expose completed report and terminal live metrics immediately so UI never trails collector cancellation.
+            val finalSnapshot = LiveMetricsSnapshot(
+                elapsedMs = report.elapsedMs,
+                totalRequests = report.totalRequests,
+                successCount = report.successCount,
+                errorCount = report.errorCount,
+                totalWireBytesRead = report.totalWireBytesRead,
+                totalBodyBytesRead = report.totalBodyBytesRead,
+                currentRps = report.rps.avg,
+                currentWireBytesPerSec = report.wireBytesPerSec?.avg,
+                currentBodyBytesPerSec = report.bodyBytesPerSec.avg,
+                errorRate = report.errorRate,
+                avgLatencyNs = report.latency.avgNs,
+                p50LatencyNs = report.latency.p50Ns,
+                p95LatencyNs = report.latency.p95Ns,
+                p99LatencyNs = report.latency.p99Ns,
+            )
+            _uiState.update { current ->
+                current.copy(
                     sessionState = state,
                     activeReport = report,
                     activeConfigSummary = runSummary,
+                    liveMetrics = finalSnapshot,
+                    liveChartPoints = appendLiveChartPoint(current.liveChartPoints, finalSnapshot),
                 )
             }
             scope.launch {
@@ -436,9 +538,9 @@ class LoadTestViewModel(
                             it.copy(
                                 activeReport = report,
                                 activeConfigSummary = runSummary,
-                                banner = FeedbackBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message),
                             )
                         }
+                        postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
                     }
             }
         } else {
@@ -455,34 +557,38 @@ class LoadTestViewModel(
             _uiState.update { it.copy(liveMetrics = snapshot) }
             return
         }
-        val point = LiveChartPoint(
-            elapsedMs = snapshot.elapsedMs,
-            rps = snapshot.currentRps,
-            p50Ms = snapshot.p50LatencyNs.toDouble() / 1_000_000.0,
-            p95Ms = snapshot.p95LatencyNs.toDouble() / 1_000_000.0,
-            p99Ms = snapshot.p99LatencyNs.toDouble() / 1_000_000.0,
-        )
         _uiState.update { state ->
-            val last = state.liveChartPoints.lastOrNull()
-            val updatedPoints = if (last != null && last.elapsedMs == point.elapsedMs) {
-                state.liveChartPoints
-            } else {
-                val next = state.liveChartPoints + point
-                if (next.size > MAX_LIVE_CHART_POINTS) next.drop(next.size - MAX_LIVE_CHART_POINTS) else next
-            }
             state.copy(
                 liveMetrics = snapshot,
-                liveChartPoints = updatedPoints,
+                liveChartPoints = appendLiveChartPoint(state.liveChartPoints, snapshot),
             )
         }
     }
 
+    private fun appendLiveChartPoint(
+        existing: List<LiveChartPoint>,
+        snapshot: LiveMetricsSnapshot,
+    ): List<LiveChartPoint> {
+        if (snapshot.elapsedMs <= 0L && snapshot.totalRequests == 0L) return existing
+        val point = LiveChartPoint(
+            elapsedMs = snapshot.elapsedMs,
+            rps = snapshot.currentRps,
+            p50Ms = snapshot.p50LatencyNs.toDouble() / NS_PER_MS,
+            p95Ms = snapshot.p95LatencyNs.toDouble() / NS_PER_MS,
+            p99Ms = snapshot.p99LatencyNs.toDouble() / NS_PER_MS,
+        )
+        val last = existing.lastOrNull()
+        if (last != null && last.elapsedMs == point.elapsedMs) return existing
+        val next = existing + point
+        return if (next.size > MAX_LIVE_CHART_POINTS) next.drop(next.size - MAX_LIVE_CHART_POINTS) else next
+    }
+
     fun openHistoryReport(reportId: String) {
-        val entry = _uiState.value.history.firstOrNull { it.report.id == reportId } ?: return
+        (val report, val configSummary) = _uiState.value.history.firstOrNull { it.report.id == reportId } ?: return
         _uiState.update {
             it.copy(
-                activeReport = entry.report,
-                activeConfigSummary = entry.configSummary,
+                activeReport = report,
+                activeConfigSummary = configSummary,
                 selectedTab = AppTab.REPORT,
             )
         }
@@ -497,9 +603,9 @@ class LoadTestViewModel(
                 baselineReportId = reportId,
                 compareCurrentReportId = currentId,
                 activeDiff = computeDiff(state.history, reportId, currentId),
-                banner = FeedbackBanner(BannerSeverity.INFO, BannerMessageKey.BASELINE_SET),
             )
         }
+        postBanner(BannerSeverity.INFO, BannerMessageKey.BASELINE_SET)
     }
 
     fun setCompareCurrent(reportId: String) {
@@ -529,12 +635,15 @@ class LoadTestViewModel(
             historyStore.deleteReport(_uiState.value.history, reportId)
                 .onSuccess { updated ->
                     _uiState.update { state ->
-                        val nextActive = if (state.activeReport?.id == reportId) updated.firstOrNull()?.report else state.activeReport
+                        val deletedActive = state.activeReport?.id == reportId
+                        val nextActive = if (deletedActive) updated.firstOrNull()?.report else state.activeReport
+                        val nextActiveSummary = if (deletedActive) updated.firstOrNull()?.configSummary else state.activeConfigSummary
                         val nextBaseline = if (state.baselineReportId == reportId) null else state.baselineReportId
                         val nextCurrent = if (state.compareCurrentReportId == reportId) updated.firstOrNull()?.report?.id else state.compareCurrentReportId
                         state.copy(
                             history = updated,
                             activeReport = nextActive,
+                            activeConfigSummary = nextActiveSummary,
                             baselineReportId = nextBaseline,
                             compareCurrentReportId = nextCurrent,
                             activeDiff = computeDiff(updated, nextBaseline, nextCurrent),
@@ -548,10 +657,14 @@ class LoadTestViewModel(
     }
 
     fun buildExportContent(report: LoadTestReport, format: ExportFormat): String = when (format) {
-        ExportFormat.TEXT -> ReportExporter.toAutocannonText(report)
         ExportFormat.HGRM -> ReportExporter.toHgrm(report)
         ExportFormat.CSV -> ReportExporter.toCsv(report)
-        ExportFormat.JSON -> historyStore.exportReportJson(report)
+        ExportFormat.JSON -> {
+            (val activeReport, val activeConfigSummary, val history) = _uiState.value
+            val summary = history.firstOrNull { it.report.id == report.id }?.configSummary
+                ?: if (activeReport?.id == report.id) activeConfigSummary else null
+            historyStore.exportReportJson(report, configSummary = summary)
+        }
     }
 
     fun exportReport(report: LoadTestReport, format: ExportFormat) {
@@ -634,21 +747,27 @@ class LoadTestViewModel(
     fun importHistoryJson(rawJson: String) {
         scope.launch {
             historyStore.importJson(_uiState.value.history, rawJson)
-                .onSuccess { (merged, count) ->
+                .onSuccess { [merged, count] ->
                     _uiState.update { state ->
                         val nextActive = state.activeReport ?: merged.firstOrNull()?.report
+                        val nextActiveSummary = if (state.activeReport == null) {
+                            merged.firstOrNull()?.configSummary
+                        } else {
+                            state.activeConfigSummary
+                        }
                         val nextBaseline = state.baselineReportId ?: merged.getOrNull(1)?.report?.id
                         val nextCurrent = state.compareCurrentReportId ?: merged.firstOrNull()?.report?.id
                         state.copy(
                             history = merged,
                             activeReport = nextActive,
+                            activeConfigSummary = nextActiveSummary,
                             baselineReportId = nextBaseline,
                             compareCurrentReportId = nextCurrent,
                             activeDiff = computeDiff(merged, nextBaseline, nextCurrent),
                             transferDialog = null,
-                            banner = FeedbackBanner(BannerSeverity.SUCCESS, BannerMessageKey.IMPORTED, count.toString()),
                         )
                     }
+                    postBanner(BannerSeverity.SUCCESS, BannerMessageKey.IMPORTED, count.toString())
                 }
                 .onFailure { err ->
                     postBanner(BannerSeverity.ERROR, BannerMessageKey.IMPORT_FAILED, err.message ?: "Invalid JSON")
@@ -661,6 +780,8 @@ class LoadTestViewModel(
     }
 
     fun close() {
+        bannerDismissJob?.cancel()
+        bannerDismissJob = null
         activeSession?.stop()
         cancelCollectors()
         scope.cancel()
@@ -674,7 +795,30 @@ class LoadTestViewModel(
     }
 
     private fun postBanner(severity: BannerSeverity, key: BannerMessageKey, argument: String? = null) {
-        _uiState.update { it.copy(banner = FeedbackBanner(severity, key, argument)) }
+        val banner = FeedbackBanner(
+            severity = severity,
+            messageKey = key,
+            argument = argument,
+            id = nextBannerId++,
+        )
+        isBannerAutoDismissPaused = false
+        _uiState.update { it.copy(banner = banner) }
+        scheduleBannerDismiss(banner)
+    }
+
+    private fun scheduleBannerDismiss(banner: FeedbackBanner) {
+        bannerDismissJob?.cancel()
+        bannerDismissJob = null
+        val durationMs = bannerAutoDismissMs(banner.severity)
+        if (durationMs <= 0L || isBannerAutoDismissPaused) return
+        val bannerId = banner.id
+        bannerDismissJob = scope.launch {
+            delay(durationMs.milliseconds)
+            _uiState.update { current ->
+                if (current.banner?.id == bannerId) current.copy(banner = null) else current
+            }
+            bannerDismissJob = null
+        }
     }
 
     private fun computeDiff(
@@ -689,282 +833,28 @@ class LoadTestViewModel(
         null
     }
 
-    private fun buildSpecFromForm(form: LoadTestFormState): LoadTestSpec? {
-        val errors = LinkedHashMap<String, FormFieldError>()
-
-        fun parseLong(field: String, raw: String): Long? {
-            val v = raw.trim().toLongOrNull()
-            if (v == null) errors[field] = FormFieldError(FormErrorKind.INVALID_NUMBER)
-            return v
-        }
-
-        fun parseInt(field: String, raw: String): Int? {
-            val v = raw.trim().toIntOrNull()
-            if (v == null) errors[field] = FormFieldError(FormErrorKind.INVALID_NUMBER)
-            return v
-        }
-
-        fun parseDouble(field: String, raw: String): Double? {
-            val v = raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
-            if (v == null) errors[field] = FormFieldError(FormErrorKind.INVALID_NUMBER)
-            return v
-        }
-
-        val mode: LoadMode? = when (form.modeOption) {
-            LoadModeOption.CLOSED_LOOP -> {
-                val c = parseInt("mode.concurrency", form.concurrencyText)
-                c?.let { LoadMode.ClosedLoop(concurrency = it) }
-            }
-            LoadModeOption.OPEN_CONSTANT -> {
-                val maxC = parseInt("mode.maxConcurrency", form.maxConcurrencyText)
-                val rps = parseDouble("mode.rate.rps", form.targetRpsText)
-                if (maxC != null && rps != null) LoadMode.OpenLoop(RateSpec.Constant(rps), maxC) else null
-            }
-            LoadModeOption.OPEN_RAMP -> {
-                val maxC = parseInt("mode.maxConcurrency", form.maxConcurrencyText)
-                val startRps = parseDouble("mode.rate.startRps", form.rampStartRpsText)
-                val targetRps = parseDouble("mode.rate.targetRps", form.rampTargetRpsText)
-                val rampSec = parseLong("mode.rate.rampUpMs", form.rampUpSecText)
-                if (maxC != null && startRps != null && targetRps != null && rampSec != null) {
-                    LoadMode.OpenLoop(RateSpec.Ramp(startRps, targetRps, rampSec * 1_000L), maxC)
-                } else null
-            }
-            LoadModeOption.OPEN_STEP -> {
-                val maxC = parseInt("mode.maxConcurrency", form.maxConcurrencyText)
-                val stepPoints = mutableListOf<RateSpec.StepPoint>()
-                var stepsOk = true
-                for (step in form.steps) {
-                    val atSec = step.atSec.trim().toLongOrNull()
-                    val rps = step.rps.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
-                    if (atSec == null || rps == null) {
-                        stepsOk = false
-                        errors["mode.rate.steps"] = FormFieldError(FormErrorKind.INVALID_NUMBER)
-                    } else {
-                        stepPoints.add(RateSpec.StepPoint(atMs = atSec * 1_000L, rps = rps))
-                    }
-                }
-                if (maxC != null && stepsOk) LoadMode.OpenLoop(RateSpec.Step(stepPoints), maxC) else null
-            }
-        }
-
-        val stopCondition: StopCondition? = when (form.stopOption) {
-            StopConditionOption.DURATION -> {
-                val sec = parseLong("stopCondition.durationMs", form.durationSecText)
-                sec?.let { StopCondition.Duration(durationMs = it * 1_000L) }
-            }
-            StopConditionOption.TOTAL_REQUESTS -> {
-                val count = parseLong("stopCondition.count", form.totalRequestsText)
-                count?.let { StopCondition.TotalRequests(count = it) }
-            }
-        }
-
-        val warmupSec = parseLong("warmupMs", form.warmupSecText)
-        val connectTimeoutMs = parseLong("http.connectTimeoutMs", form.connectTimeoutMsText)
-        val requestTimeoutMs = parseLong("http.requestTimeoutMs", form.requestTimeoutMsText)
-        val pipelining = if (capabilities.supportsPipelining) {
-            parseInt("http.pipeliningFactor", form.pipeliningText)
-        } else {
-            1
-        }
-        val maxErrorPct = if (form.autoStopOnError) {
-            parseDouble("thresholds.maxErrorRate", form.maxErrorRatePctText)
-        } else {
-            100.0
-        }
-
-        if (errors.isNotEmpty() || mode == null || stopCondition == null || warmupSec == null ||
-            connectTimeoutMs == null || requestTimeoutMs == null || pipelining == null || maxErrorPct == null
-        ) {
-            _uiState.update { it.copy(form = it.form.copy(fieldErrors = errors)) }
-            return null
-        }
-
-        val headersMap = LinkedHashMap<String, String>()
-        for (row in form.headers) {
-            if (row.name.isNotBlank()) {
-                headersMap[row.name.trim()] = row.value
-            }
-        }
-
-        val bodyBytes = if (form.bodyText.isNotEmpty() && form.method.supportsRequestBody()) {
-            form.bodyText.encodeToByteArray()
-        } else {
-            null
-        }
-
-        val httpOptions = HttpOptions(
-            version = if (capabilities.supportsHttpVersionSelection) form.httpVersion else HttpVersion.HTTP_1_1,
-            connectTimeoutMs = connectTimeoutMs,
-            requestTimeoutMs = requestTimeoutMs,
-            keepAlive = if (capabilities.supportsKeepAlive) form.keepAlive else true,
-            compression = if (capabilities.supportsCompressionControl) form.compression else false,
-            followRedirects = form.followRedirects,
-            allowInsecureTls = if (capabilities.supportsInsecureTls) form.allowInsecureTls else false,
-            pipeliningFactor = pipelining,
-        )
-
-        val candidate = LoadTestSpec(
-            url = form.url,
-            method = form.method,
-            headers = headersMap,
-            body = bodyBytes,
-            mode = mode,
-            stopCondition = stopCondition,
-            warmupMs = warmupSec * 1_000L,
-            http = httpOptions,
-            thresholds = StopThresholds(
-                autoStopOnError = form.autoStopOnError,
-                maxErrorRate = maxErrorPct / 100.0,
-            ),
-            label = form.label.trim().ifEmpty { null },
-        )
-
-        val validation = SpecValidator.validate(candidate)
-        if (validation is ValidationResult.Invalid) {
-            for (err in validation.errors) {
-                errors[err.field] = FormFieldError(FormErrorKind.VALIDATION_ERROR, err.code)
-            }
-            _uiState.update { it.copy(form = it.form.copy(fieldErrors = errors)) }
-            return null
-        }
-
-        return candidate
-    }
-
-    private fun normalizeForm(form: LoadTestFormState): LoadTestFormState = form.copy(
-        concurrencyText = normalizeInt(form.concurrencyText, MIN_CONCURRENCY, MAX_CONCURRENCY, DEFAULT_CONCURRENCY),
-        maxConcurrencyText = normalizeInt(form.maxConcurrencyText, MIN_CONCURRENCY, MAX_CONCURRENCY, DEFAULT_MAX_CONCURRENCY),
-        targetRpsText = normalizeDecimal(form.targetRpsText, MIN_POSITIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
-        rampStartRpsText = normalizeDecimal(form.rampStartRpsText, MIN_NON_NEGATIVE_RPS, MAX_RPS, DEFAULT_RAMP_START_RPS),
-        rampTargetRpsText = normalizeDecimal(form.rampTargetRpsText, MIN_POSITIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
-        rampUpSecText = normalizeLong(form.rampUpSecText, MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_RAMP_UP_SEC),
-        steps = form.steps.map { step ->
-            step.copy(
-                atSec = normalizeLong(step.atSec, MIN_STEP_AT_SEC, MAX_STEP_AT_SEC, 0L),
-                rps = normalizeDecimal(step.rps, MIN_NON_NEGATIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
-            )
-        },
-        durationSecText = normalizeLong(form.durationSecText, MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_DURATION_SEC),
-        totalRequestsText = normalizeLong(form.totalRequestsText, MIN_TOTAL_REQUESTS, MAX_TOTAL_REQUESTS, DEFAULT_TOTAL_REQUESTS),
-        warmupSecText = normalizeLong(form.warmupSecText, MIN_WARMUP_SEC, MAX_WARMUP_SEC, 0L),
-        pipeliningText = normalizeInt(form.pipeliningText, MIN_PIPELINING, MAX_PIPELINING, 1),
-        connectTimeoutMsText = normalizeLong(form.connectTimeoutMsText, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS),
-        requestTimeoutMsText = normalizeLong(form.requestTimeoutMsText, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS),
-        maxErrorRatePctText = normalizeDecimal(form.maxErrorRatePctText, MIN_ERROR_RATE_PCT, MAX_ERROR_RATE_PCT, DEFAULT_MAX_ERROR_RATE_PCT),
-    )
-
     internal companion object {
         const val MAX_LIVE_CHART_POINTS = 180
-        const val MIN_CONCURRENCY = 1
-        const val MAX_CONCURRENCY = EngineConstants.MAX_CONCURRENCY
-        const val DEFAULT_CONCURRENCY = 32
-        const val DEFAULT_MAX_CONCURRENCY = 64
-        const val MIN_PIPELINING = 1
-        const val MAX_PIPELINING = EngineConstants.MAX_PIPELINING_FACTOR
-        const val MIN_DURATION_SEC = 1L
-        const val MAX_DURATION_SEC = 86_400L
-        const val DEFAULT_DURATION_SEC = 10L
-        const val DEFAULT_RAMP_UP_SEC = 10L
-        const val MIN_STEP_AT_SEC = 0L
-        const val MAX_STEP_AT_SEC = 86_400L
-        const val MIN_TOTAL_REQUESTS = 1L
-        const val MAX_TOTAL_REQUESTS = 100_000_000L
-        const val DEFAULT_TOTAL_REQUESTS = 1_000L
-        const val MIN_WARMUP_SEC = 0L
-        const val MAX_WARMUP_SEC = 3_600L
-        const val MIN_TIMEOUT_MS = 1L
-        const val MAX_TIMEOUT_MS = 300_000L
-        const val DEFAULT_CONNECT_TIMEOUT_MS = EngineConstants.DEFAULT_CONNECT_TIMEOUT_MS
-        const val DEFAULT_REQUEST_TIMEOUT_MS = EngineConstants.DEFAULT_REQUEST_TIMEOUT_MS
-        const val MIN_POSITIVE_RPS = 0.1
-        const val MIN_NON_NEGATIVE_RPS = 0.0
-        const val MAX_RPS = 10_000_000.0
-        const val DEFAULT_TARGET_RPS = 100.0
-        const val DEFAULT_RAMP_START_RPS = 10.0
-        const val MIN_ERROR_RATE_PCT = 0.0
-        const val MAX_ERROR_RATE_PCT = 100.0
-        const val DEFAULT_MAX_ERROR_RATE_PCT = 5.0
+        private const val NS_PER_MS = 1_000_000.0
+        const val TOAST_DURATION_SHORT_MS = 3_000L
+        const val TOAST_DURATION_WARNING_MS = 5_000L
+        const val TOAST_DURATION_ERROR_MS = 6_000L
+        const val DEFAULT_DURATION_SEC = LoadTestFormMapper.DEFAULT_DURATION_SEC
+        const val DEFAULT_TOTAL_REQUESTS = LoadTestFormMapper.DEFAULT_TOTAL_REQUESTS
 
-        internal fun sanitizeIntInput(raw: String, min: Int, max: Int): String {
-            val digits = raw.filter { it.isDigit() }
-            if (digits.isEmpty()) return ""
-            val parsed = digits.toLongOrNull() ?: return max.toString()
-            return parsed.coerceIn(min.toLong(), max.toLong()).toString()
+        internal fun defaultBannerDismissMs(severity: BannerSeverity): Long = when (severity) {
+            BannerSeverity.INFO, BannerSeverity.SUCCESS -> TOAST_DURATION_SHORT_MS
+            BannerSeverity.WARNING -> TOAST_DURATION_WARNING_MS
+            BannerSeverity.ERROR -> TOAST_DURATION_ERROR_MS
         }
 
-        internal fun sanitizeLongInput(raw: String, min: Long, max: Long): String {
-            val digits = raw.filter { it.isDigit() }
-            if (digits.isEmpty()) return ""
-            val parsed = digits.toLongOrNull() ?: return max.toString()
-            return parsed.coerceIn(min, max).toString()
-        }
+        internal fun sanitizeIntInput(raw: String, min: Int, max: Int): String =
+            LoadTestFormMapper.sanitizeIntInput(raw, min, max)
 
-        internal fun sanitizeDecimalInput(raw: String, min: Double, max: Double): String {
-            val cleaned = buildString(raw.length) {
-                var seenDot = false
-                for (ch in raw) {
-                    when {
-                        ch.isDigit() -> append(ch)
-                        ch == '.' && !seenDot -> {
-                            seenDot = true
-                            append(ch)
-                        }
-                    }
-                }
-            }
-            if (cleaned.isEmpty() || cleaned == ".") return cleaned
-            val parsed = cleaned.toDoubleOrNull() ?: return formatCleanBound(max)
-            if (!parsed.isFinite() || parsed > max) return formatCleanBound(max)
-            if (!cleaned.contains('.') && min >= 1.0 && parsed < min) return formatCleanBound(min)
-            return cleaned
-        }
+        internal fun sanitizeLongInput(raw: String, min: Long, max: Long): String =
+            LoadTestFormMapper.sanitizeLongInput(raw, min, max)
 
-        private fun normalizeInt(raw: String, min: Int, max: Int, defaultValue: Int): String {
-            val parsed = raw.trim().toLongOrNull() ?: return defaultValue.toString()
-            return parsed.coerceIn(min.toLong(), max.toLong()).toString()
-        }
-
-        private fun normalizeLong(raw: String, min: Long, max: Long, defaultValue: Long): String {
-            val parsed = raw.trim().toLongOrNull() ?: return defaultValue.toString()
-            return parsed.coerceIn(min, max).toString()
-        }
-
-        private fun normalizeDecimal(raw: String, min: Double, max: Double, defaultValue: Double): String {
-            val parsed = raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return formatCleanBound(defaultValue)
-            return formatCleanBound(parsed.coerceIn(min, max))
-        }
-
-        private fun formatCleanBound(value: Double): String {
-            val asLong = value.toLong()
-            return if (value == asLong.toDouble()) asLong.toString() else value.toString()
-        }
-
-        private fun formatConfigSummary(spec: LoadTestSpec): String = buildString {
-            when (val mode = spec.mode) {
-                is LoadMode.ClosedLoop -> append("Closed c=${mode.concurrency}")
-                is LoadMode.OpenLoop -> when (val rate = mode.rate) {
-                    is RateSpec.Constant -> append("Open ${formatCleanBound(rate.rps)} RPS (max c=${mode.maxConcurrency})")
-                    is RateSpec.Ramp -> append("Ramp ${formatCleanBound(rate.startRps)}→${formatCleanBound(rate.targetRps)} RPS (max c=${mode.maxConcurrency})")
-                    is RateSpec.Step -> append("Step ${rate.steps.size}x (max c=${mode.maxConcurrency})")
-                    is RateSpec.Composite -> append("Composite (max c=${mode.maxConcurrency})")
-                }
-            }
-            if (spec.http.pipeliningFactor > 1) {
-                append(" • p=${spec.http.pipeliningFactor}")
-            }
-            when (val stop = spec.stopCondition) {
-                is StopCondition.Duration -> append(" • ${stop.durationMs / 1_000L}s")
-                is StopCondition.TotalRequests -> append(" • ${stop.count} req")
-            }
-            if (spec.warmupMs > 0L) {
-                append(" • w=${spec.warmupMs / 1_000L}s")
-            }
-        }
+        internal fun sanitizeDecimalInput(raw: String, min: Double, max: Double): String =
+            LoadTestFormMapper.sanitizeDecimalInput(raw, min, max)
     }
 }
-
-fun HttpMethod.supportsRequestBody(): Boolean =
-    this == HttpMethod.POST ||
-        this == HttpMethod.PUT ||
-        this == HttpMethod.PATCH ||
-        this == HttpMethod.DELETE

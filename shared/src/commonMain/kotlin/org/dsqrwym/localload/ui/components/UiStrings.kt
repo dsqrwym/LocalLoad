@@ -2,6 +2,7 @@ package org.dsqrwym.localload.ui.components
 
 import androidx.compose.runtime.Composable
 import org.dsqrwym.localload.engine.capabilities.EngineLimitation
+import org.dsqrwym.localload.engine.config.HttpVersion
 import org.dsqrwym.localload.engine.config.ValidationErrorCode
 import org.dsqrwym.localload.engine.session.SessionState
 import org.dsqrwym.localload.shared.resources.Res
@@ -10,7 +11,7 @@ import org.dsqrwym.localload.shared.resources.err_invalid_duration
 import org.dsqrwym.localload.shared.resources.err_invalid_error_rate
 import org.dsqrwym.localload.shared.resources.err_invalid_header_name
 import org.dsqrwym.localload.shared.resources.err_invalid_header_value
-import org.dsqrwym.localload.shared.resources.err_invalid_keep_alive_duration
+import org.dsqrwym.localload.shared.resources.err_invalid_io_threads
 import org.dsqrwym.localload.shared.resources.err_invalid_number
 import org.dsqrwym.localload.shared.resources.err_invalid_pipelining_factor
 import org.dsqrwym.localload.shared.resources.err_invalid_port
@@ -21,6 +22,9 @@ import org.dsqrwym.localload.shared.resources.err_invalid_timeout
 import org.dsqrwym.localload.shared.resources.err_invalid_url
 import org.dsqrwym.localload.shared.resources.err_invalid_warmup
 import org.dsqrwym.localload.shared.resources.err_unsupported_scheme
+import org.dsqrwym.localload.shared.resources.http_version_1_1
+import org.dsqrwym.localload.shared.resources.http_version_2
+import org.dsqrwym.localload.shared.resources.http_version_auto
 import org.dsqrwym.localload.shared.resources.limitation_connection_limit
 import org.dsqrwym.localload.shared.resources.limitation_cors
 import org.dsqrwym.localload.shared.resources.limitation_forbidden_headers
@@ -28,7 +32,6 @@ import org.dsqrwym.localload.shared.resources.limitation_no_wire_bytes
 import org.dsqrwym.localload.shared.resources.limitation_system_http_version
 import org.dsqrwym.localload.shared.resources.msg_baseline_set
 import org.dsqrwym.localload.shared.resources.msg_copied
-import org.dsqrwym.localload.shared.resources.msg_exported
 import org.dsqrwym.localload.shared.resources.msg_exported_to
 import org.dsqrwym.localload.shared.resources.msg_import_failed
 import org.dsqrwym.localload.shared.resources.msg_imported
@@ -49,6 +52,13 @@ import org.dsqrwym.localload.viewmodel.FeedbackBanner
 import org.dsqrwym.localload.viewmodel.FormErrorKind
 import org.dsqrwym.localload.viewmodel.FormFieldError
 import org.jetbrains.compose.resources.stringResource
+
+@Composable
+fun httpVersionLabel(version: HttpVersion): String = when (version) {
+    HttpVersion.AUTO -> stringResource(Res.string.http_version_auto)
+    HttpVersion.HTTP_1_1 -> stringResource(Res.string.http_version_1_1)
+    HttpVersion.HTTP_2 -> stringResource(Res.string.http_version_2)
+}
 
 @Composable
 fun limitationText(limitation: EngineLimitation): String = when (limitation) {
@@ -85,8 +95,8 @@ fun fieldErrorText(error: FormFieldError): String = when (error.kind) {
         ValidationErrorCode.INVALID_REQUEST_COUNT -> stringResource(Res.string.err_invalid_request_count)
         ValidationErrorCode.INVALID_WARMUP -> stringResource(Res.string.err_invalid_warmup)
         ValidationErrorCode.INVALID_TIMEOUT -> stringResource(Res.string.err_invalid_timeout)
-        ValidationErrorCode.INVALID_KEEP_ALIVE_DURATION -> stringResource(Res.string.err_invalid_keep_alive_duration)
         ValidationErrorCode.INVALID_PIPELINING_FACTOR -> stringResource(Res.string.err_invalid_pipelining_factor)
+        ValidationErrorCode.INVALID_IO_THREADS -> stringResource(Res.string.err_invalid_io_threads)
         ValidationErrorCode.INVALID_ERROR_RATE -> stringResource(Res.string.err_invalid_error_rate)
         ValidationErrorCode.INVALID_RATE_SPEC -> stringResource(Res.string.err_invalid_rate_spec)
         ValidationErrorCode.INVALID_SAMPLE_INTERVAL -> stringResource(Res.string.err_invalid_sample_interval)
@@ -97,7 +107,6 @@ fun fieldErrorText(error: FormFieldError): String = when (error.kind) {
 @Composable
 fun bannerText(banner: FeedbackBanner): String = when (banner.messageKey) {
     BannerMessageKey.COPIED -> stringResource(Res.string.msg_copied)
-    BannerMessageKey.EXPORTED -> stringResource(Res.string.msg_exported)
     BannerMessageKey.EXPORTED_TO -> stringResource(Res.string.msg_exported_to, banner.argument ?: "")
     BannerMessageKey.IMPORTED -> stringResource(Res.string.msg_imported, banner.argument?.toIntOrNull() ?: 0)
     BannerMessageKey.IMPORT_FAILED -> stringResource(Res.string.msg_import_failed, banner.argument ?: "")

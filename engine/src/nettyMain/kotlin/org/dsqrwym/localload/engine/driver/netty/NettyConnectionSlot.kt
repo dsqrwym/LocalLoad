@@ -3,76 +3,18 @@ package org.dsqrwym.localload.engine.driver.netty
 import io.netty.bootstrap.Bootstrap
 import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
-import io.netty.channel.Channel
-import io.netty.channel.ChannelFutureListener
-import io.netty.channel.ChannelHandlerContext
-import io.netty.channel.ChannelInitializer
-import io.netty.channel.EventLoop
-import io.netty.channel.SimpleChannelInboundHandler
+import io.netty.channel.*
 import io.netty.channel.socket.SocketChannel
-import io.netty.handler.codec.http.HttpContent
-import io.netty.handler.codec.http.HttpContentDecompressor
-import io.netty.handler.codec.http.HttpHeaderNames
-import io.netty.handler.codec.http.HttpObject
-import io.netty.handler.codec.http.HttpResponse
-import io.netty.handler.codec.http.HttpUtil
-import io.netty.handler.codec.http.LastHttpContent
+import io.netty.handler.codec.http.*
 import io.netty.handler.ssl.SslContext
 import io.netty.handler.ssl.SslHandshakeCompletionEvent
-import io.netty.util.ReferenceCountUtil
 import io.netty.util.concurrent.ScheduledFuture
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
-import org.dsqrwym.localload.engine.config.HTTP_DEFAULT_PORT
-import org.dsqrwym.localload.engine.config.HTTPS_DEFAULT_PORT
+import org.dsqrwym.localload.engine.config.*
 import org.dsqrwym.localload.engine.config.HttpMethod
-import org.dsqrwym.localload.engine.config.HttpVersion
-import org.dsqrwym.localload.engine.config.MAX_TCP_PORT
-import org.dsqrwym.localload.engine.config.MIN_TCP_PORT
-import org.dsqrwym.localload.engine.config.NS_PER_MILLISECOND
-import org.dsqrwym.localload.engine.config.ParsedUrl
-import org.dsqrwym.localload.engine.config.PreparedRequestSpec
 import org.dsqrwym.localload.engine.driver.MetricsSink
 import org.dsqrwym.localload.engine.driver.StopSignal
 import java.util.concurrent.TimeUnit
-import java.util.concurrent.atomic.AtomicBoolean
-import java.util.concurrent.atomic.AtomicLong
-
-/**
- * 协调 TotalRequests 预算与 Warmup 状态；Warmup 期间不扣减正式请求配额。
- */
-internal class RequestBudget(
-    totalRequestsLimit: Long?,
-    initialWarmupActive: Boolean,
-) {
-    private val warmupActive = AtomicBoolean(initialWarmupActive)
-    private val remaining = totalRequestsLimit?.let { AtomicLong(it) }
-
-    val isWarmupActive: Boolean
-        get() = warmupActive.get()
-
-    fun endWarmup() {
-        warmupActive.set(false)
-    }
-
-    fun hasRemaining(): Boolean {
-        val rem = remaining ?: return true
-        return warmupActive.get() || rem.get() > 0L
-    }
-
-    /**
-     * 尝试申请一个发送配额。
-     * 返回值为 true 表示允许发送；Pair/Boolean 不分配对象，warmup 判定通过 isWarmupActive 单独读取。
-     */
-    fun tryAcquire(): Boolean {
-        if (warmupActive.get()) return true
-        val rem = remaining ?: return true
-        while (true) {
-            val current = rem.get()
-            if (current <= 0L) return false
-            if (rem.compareAndSet(current, current - 1L)) return true
-        }
-    }
-}
 
 /**
  * 单连接绑定单 EventLoop 的无锁 HTTP/1.1 状态机。
@@ -93,14 +35,24 @@ internal class NettyConnectionSlot(
     private val onIdle: (ManagedSlot) -> Unit,
     private val onSlotFinished: () -> Unit,
 ) : ManagedSlot {
-    private val pipelineCapacity = spec.spec.http.pipeliningFactor
+    private val keepAliveEnabled = spec.spec.http.keepAlive
+    private val pipelineCapacity = if (keepAliveEnabled) spec.spec.http.pipeliningFactor else 1
     private val requestTimeoutNs = spec.spec.http.requestTimeoutMs * NS_PER_MILLISECOND
     private val isHeadMethod = spec.spec.method == HttpMethod.HEAD
     private val followRedirects = spec.spec.http.followRedirects
-    private val keepAliveEnabled = spec.spec.http.keepAlive
     private val compressionEnabled = spec.spec.http.compression
 
     // 原始数组环形缓冲，避免热路径装箱或对象分配。
+    private val requestTemplateLength = requestTemplate.readableBytes()
+    // Cleartext sockets reuse unreleasable ByteBuf slices per pipeline slot (zero wrapper allocation or leak-detector churn).
+    // TLS keeps retainedDuplicate() because SslHandler may release/copy asynchronously during encryption.
+    private val cleartextRequestViews: Array<ByteBuf>? = if (sslContext == null) {
+        Array(pipelineCapacity) {
+            Unpooled.unreleasableBuffer(requestTemplate.slice(requestTemplate.readerIndex(), requestTemplateLength))
+        }
+    } else {
+        null
+    }
     private val startNsRing = LongArray(pipelineCapacity)
     private val expectedIntervalNsRing = LongArray(pipelineCapacity)
     private val startedDuringWarmupRing = BooleanArray(pipelineCapacity)
@@ -125,6 +77,21 @@ internal class NettyConnectionSlot(
     private var shuttingDown = false
     private var finished = false
     private var isReportedIdle = false
+
+    private val redirectExecutor by lazy(LazyThreadSafetyMode.NONE) {
+        NettyHttp1RedirectExecutor(
+            eventLoop = eventLoop,
+            bootstrap = bootstrap,
+            spec = spec,
+            defaultSslContext = sslContext,
+            transport = transport,
+            wireCounter = wireCounter,
+            sink = sink,
+            compressionEnabled = compressionEnabled,
+            isStopping = { shuttingDown || stopSignal.isStopped },
+            onFinished = ::markFinished,
+        )
+    }
 
     override fun start() {
         eventLoop.execute {
@@ -207,7 +174,7 @@ internal class NettyConnectionSlot(
                     pipeline.addLast(wireCounter)
                     pipeline.addLast(LoadHttpResponseDecoder(isHeadMethod))
                     if (compressionEnabled) {
-                        pipeline.addLast(HttpContentDecompressor())
+                        pipeline.addLast(HttpContentDecompressor(0))
                     }
                     pipeline.addLast(SlotResponseHandler())
                 }
@@ -217,7 +184,7 @@ internal class NettyConnectionSlot(
             connectInProgress = false
             if (shuttingDown || stopSignal.isStopped) {
                 if (future.isSuccess) {
-                    (future as io.netty.channel.ChannelFuture).channel().close()
+                    (future as ChannelFuture).channel().close()
                 }
                 markFinished()
                 return@addListener
@@ -300,10 +267,11 @@ internal class NettyConnectionSlot(
         startedDuringWarmup: Boolean,
     ) {
         val nowNs = System.nanoTime()
-        startNsRing[ringTail] = nowNs
-        expectedIntervalNsRing[ringTail] = expectedIntervalNs
-        startedDuringWarmupRing[ringTail] = startedDuringWarmup
-        ringTail = (ringTail + 1) % pipelineCapacity
+        val slotIndex = ringTail
+        startNsRing[slotIndex] = nowNs
+        expectedIntervalNsRing[slotIndex] = expectedIntervalNs
+        startedDuringWarmupRing[slotIndex] = startedDuringWarmup
+        ringTail = (slotIndex + 1) % pipelineCapacity
         inFlightCount++
 
         if (timeoutFuture == null) {
@@ -311,7 +279,13 @@ internal class NettyConnectionSlot(
         }
 
         // voidPromise avoids per-request promise/listener allocations; write errors route to exceptionCaught.
-        channel.write(requestTemplate.retainedDuplicate(), channel.voidPromise())
+        val views = cleartextRequestViews
+        val outbound = if (views != null) {
+            views[slotIndex].also { it.setIndex(0, requestTemplateLength) }
+        } else {
+            requestTemplate.retainedDuplicate()
+        }
+        channel.write(outbound, channel.voidPromise())
         needsFlush = true
     }
 
@@ -323,7 +297,7 @@ internal class NettyConnectionSlot(
             }
             currentStatusCode = msg.status().code()
             currentBytesRead = 0L
-            currentLocation = if (followRedirects && isRedirectStatus(currentStatusCode)) {
+            currentLocation = if (followRedirects && isHttpRedirectStatus(currentStatusCode)) {
                 msg.headers().get(HttpHeaderNames.LOCATION)
             } else {
                 null
@@ -357,11 +331,13 @@ internal class NettyConnectionSlot(
             closeAfterResponse = false
 
             if (location != null && followRedirects && !shuttingDown && !stopSignal.isStopped) {
-                val targetUrl = resolveRedirectUrl(spec.url, location)
+                val targetUrl = resolveHttpRedirectUrl(spec.url, location)
                 if (targetUrl != null) {
-                    val redirectMethod = if (statusCode == 307 || statusCode == 308) spec.spec.method else HttpMethod.GET
+                    val redirectMethod =
+                        if (statusCode == 307 || statusCode == 308) spec.spec.method else HttpMethod.GET
                     val redirectBody = if (redirectMethod == spec.spec.method) spec.bodyBytes else ByteArray(0)
-                    executeRedirect(
+                    val previousChannel = ctx.channel()
+                    redirectExecutor.execute(
                         targetUrl = targetUrl,
                         method = redirectMethod,
                         bodyBytes = redirectBody,
@@ -369,8 +345,18 @@ internal class NettyConnectionSlot(
                         expectedIntervalNs = expectedIntervalNs,
                         startedDuringWarmup = startedDuringWarmup,
                         hopsRemaining = MAX_REDIRECTS - 1,
-                        previousChannel = ctx.channel(),
+                        previousChannel = previousChannel,
                         closePreviousChannel = shouldClose,
+                        onResume = {
+                            if (isOpenLoop) {
+                                if (budget.hasRemaining()) markIdle() else markFinished()
+                            } else if (previousChannel.isActive) {
+                                fillPipeline(previousChannel)
+                                flushIfNeeded(previousChannel)
+                            } else {
+                                scheduleReconnect(withBackoff = false)
+                            }
+                        },
                     )
                     return
                 }
@@ -397,191 +383,6 @@ internal class NettyConnectionSlot(
                 }
             } else {
                 fillPipeline(ctx.channel())
-            }
-        }
-    }
-
-    private fun executeRedirect(
-        targetUrl: ParsedUrl,
-        method: HttpMethod,
-        bodyBytes: ByteArray,
-        originStartNs: Long,
-        expectedIntervalNs: Long,
-        startedDuringWarmup: Boolean,
-        hopsRemaining: Int,
-        previousChannel: Channel,
-        closePreviousChannel: Boolean,
-    ) {
-        val rawBytes = encodeHttp11RedirectRequest(
-            method = method,
-            hostHeader = targetUrl.hostHeader,
-            pathAndQuery = targetUrl.pathAndQuery,
-            spec = spec,
-            bodyBytes = bodyBytes,
-        )
-        val redirectSsl = if (targetUrl.isTls) {
-            sslContext ?: transport.createSslContext(spec.spec.http.allowInsecureTls, HttpVersion.HTTP_1_1)
-        } else {
-            null
-        }
-        val redirectCompleted = AtomicBoolean(false)
-
-        fun finishRedirect(resumeMain: () -> Unit) {
-            if (!redirectCompleted.compareAndSet(false, true)) return
-            if (closePreviousChannel && previousChannel.isOpen) {
-                previousChannel.close()
-            } else if (!shuttingDown && !stopSignal.isStopped) {
-                resumeMain()
-            } else {
-                markFinished()
-            }
-        }
-
-        val resume = {
-            if (isOpenLoop) {
-                if (budget.hasRemaining()) markIdle() else markFinished()
-            } else if (previousChannel.isActive) {
-                fillPipeline(previousChannel)
-                flushIfNeeded(previousChannel)
-            } else {
-                scheduleReconnect(withBackoff = false)
-            }
-        }
-
-        val redirectBootstrap = bootstrap.clone(eventLoop)
-            .handler(object : ChannelInitializer<SocketChannel>() {
-                override fun initChannel(ch: SocketChannel) {
-                    val pipeline = ch.pipeline()
-                    if (redirectSsl != null) {
-                        pipeline.addLast(redirectSsl.newHandler(ch.alloc(), targetUrl.host, targetUrl.port))
-                    }
-                    pipeline.addLast(wireCounter)
-                    pipeline.addLast(LoadHttpResponseDecoder(method == HttpMethod.HEAD))
-                    if (compressionEnabled) {
-                        pipeline.addLast(HttpContentDecompressor())
-                    }
-                    pipeline.addLast(object : SimpleChannelInboundHandler<HttpObject>() {
-                        private var rStatus = 0
-                        private var rBytes = 0L
-                        private var rLocation: String? = null
-                        private var rHandled = false
-
-                        override fun channelActive(ctx: ChannelHandlerContext) {
-                            val buf = Unpooled.wrappedBuffer(rawBytes)
-                            ctx.writeAndFlush(buf).addListener { wf ->
-                                if (!wf.isSuccess) {
-                                    if (!rHandled && !startedDuringWarmup) {
-                                        rHandled = true
-                                        sink.onError(
-                                            System.nanoTime() - originStartNs,
-                                            mapNettyError(wf.cause() ?: IllegalStateException("Redirect write failed")),
-                                            expectedIntervalNs,
-                                        )
-                                    }
-                                    ctx.close()
-                                }
-                            }
-                        }
-
-                        override fun channelRead0(ctx: ChannelHandlerContext, msg: HttpObject) {
-                            if (msg is HttpResponse) {
-                                rStatus = msg.status().code()
-                                rBytes = 0L
-                                rLocation = if (isRedirectStatus(rStatus)) msg.headers().get(HttpHeaderNames.LOCATION) else null
-                            }
-                            if (msg is HttpContent) {
-                                rBytes += msg.content().readableBytes()
-                            }
-                            if (msg is LastHttpContent && !rHandled) {
-                                rHandled = true
-                                val nextLocation = rLocation
-                                ctx.close()
-                                if (nextLocation != null && hopsRemaining > 0) {
-                                    val nextUrl = resolveRedirectUrl(targetUrl, nextLocation)
-                                    if (nextUrl != null) {
-                                        val nextMethod = if (rStatus == 307 || rStatus == 308) method else HttpMethod.GET
-                                        val nextBody = if (nextMethod == method) bodyBytes else ByteArray(0)
-                                        executeRedirect(
-                                            targetUrl = nextUrl,
-                                            method = nextMethod,
-                                            bodyBytes = nextBody,
-                                            originStartNs = originStartNs,
-                                            expectedIntervalNs = expectedIntervalNs,
-                                            startedDuringWarmup = startedDuringWarmup,
-                                            hopsRemaining = hopsRemaining - 1,
-                                            previousChannel = previousChannel,
-                                            closePreviousChannel = closePreviousChannel,
-                                        )
-                                        return
-                                    }
-                                }
-                                if (!startedDuringWarmup) {
-                                    sink.onSuccess(
-                                        latencyNs = System.nanoTime() - originStartNs,
-                                        statusCode = rStatus,
-                                        bodyBytesRead = rBytes,
-                                        expectedIntervalNs = expectedIntervalNs,
-                                    )
-                                }
-                                finishRedirect(resume)
-                            }
-                        }
-
-                        override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
-                            if (evt is SslHandshakeCompletionEvent && !evt.isSuccess) {
-                                if (!rHandled) {
-                                    rHandled = true
-                                    if (!startedDuringWarmup) {
-                                        sink.onError(
-                                            System.nanoTime() - originStartNs,
-                                            mapNettyError(evt.cause()),
-                                            expectedIntervalNs,
-                                        )
-                                    }
-                                }
-                                ctx.close()
-                                return
-                            }
-                            ctx.fireUserEventTriggered(evt)
-                        }
-
-                        override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
-                            if (!rHandled) {
-                                rHandled = true
-                                if (!startedDuringWarmup) {
-                                    sink.onError(System.nanoTime() - originStartNs, mapNettyError(cause), expectedIntervalNs)
-                                }
-                            }
-                            ctx.close()
-                        }
-
-                        override fun channelInactive(ctx: ChannelHandlerContext) {
-                            if (!rHandled) {
-                                rHandled = true
-                                if (!startedDuringWarmup) {
-                                    sink.onError(
-                                        System.nanoTime() - originStartNs,
-                                        RequestErrorKind.CONNECTION_RESET,
-                                        expectedIntervalNs,
-                                    )
-                                }
-                            }
-                            finishRedirect(resume)
-                        }
-                    })
-                }
-            })
-
-        redirectBootstrap.connect(targetUrl.host, targetUrl.port).addListener { future ->
-            if (!future.isSuccess) {
-                if (!startedDuringWarmup) {
-                    sink.onError(
-                        System.nanoTime() - originStartNs,
-                        mapNettyError(future.cause() ?: IllegalStateException("Redirect connect failed")),
-                        expectedIntervalNs,
-                    )
-                }
-                finishRedirect(resume)
             }
         }
     }
@@ -699,11 +500,7 @@ internal class NettyConnectionSlot(
     }
 
     private fun scheduleReconnect(withBackoff: Boolean) {
-        if (shuttingDown || finished || stopSignal.isStopped) {
-            markFinished()
-            return
-        }
-        if (!budget.hasRemaining()) {
+        if (shuttingDown || finished || stopSignal.isStopped || !budget.hasRemaining()) {
             markFinished()
             return
         }
@@ -774,65 +571,5 @@ internal class NettyConnectionSlot(
         override fun channelInactive(ctx: ChannelHandlerContext) {
             onChannelInactive()
         }
-    }
-
-    private fun isRedirectStatus(statusCode: Int): Boolean =
-        statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308
-
-    private fun resolveRedirectUrl(base: ParsedUrl, location: String): ParsedUrl? {
-        val trimmed = location.trim()
-        if (trimmed.isEmpty()) return null
-        return if (trimmed.startsWith("http://", ignoreCase = true) || trimmed.startsWith("https://", ignoreCase = true)) {
-            parseAbsoluteUrl(trimmed)
-        } else {
-            val path = if (trimmed.startsWith('/')) trimmed else "/$trimmed"
-            base.copy(pathAndQuery = path.substringBefore('#').ifEmpty { "/" })
-        }
-    }
-
-    private fun parseAbsoluteUrl(rawUrl: String): ParsedUrl? {
-        val sep = rawUrl.indexOf("://")
-        if (sep <= 0) return null
-        val scheme = rawUrl.substring(0, sep).lowercase()
-        val isTls = when (scheme) {
-            "http" -> false
-            "https" -> true
-            else -> return null
-        }
-        val afterScheme = rawUrl.substring(sep + 3).substringBefore('#')
-        val pathStart = afterScheme.indexOfAny(charArrayOf('/', '?'))
-        val authority = if (pathStart >= 0) afterScheme.substring(0, pathStart) else afterScheme
-        val path = if (pathStart >= 0) {
-            val p = afterScheme.substring(pathStart)
-            if (p.startsWith('?')) "/$p" else p
-        } else {
-            "/"
-        }
-        val defaultPort = if (isTls) HTTPS_DEFAULT_PORT else HTTP_DEFAULT_PORT
-        val host: String
-        val port: Int
-        val hostHeader: String
-        if (authority.startsWith('[')) {
-            val close = authority.indexOf(']')
-            if (close <= 1) return null
-            val bracketed = authority.substring(0, close + 1)
-            host = authority.substring(1, close)
-            val rest = authority.substring(close + 1)
-            port = if (rest.isEmpty()) defaultPort else rest.removePrefix(":").toIntOrNull() ?: return null
-            hostHeader = if (port == defaultPort) bracketed else "$bracketed:$port"
-        } else {
-            val colon = authority.lastIndexOf(':')
-            if (colon >= 0) {
-                host = authority.substring(0, colon)
-                port = authority.substring(colon + 1).toIntOrNull() ?: return null
-                hostHeader = if (port == defaultPort) host else "$host:$port"
-            } else {
-                host = authority
-                port = defaultPort
-                hostHeader = host
-            }
-        }
-        if (host.isEmpty() || port !in MIN_TCP_PORT..MAX_TCP_PORT) return null
-        return ParsedUrl(scheme, isTls, host, port, hostHeader, path.ifEmpty { "/" })
     }
 }

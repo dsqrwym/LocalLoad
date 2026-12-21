@@ -56,7 +56,7 @@ import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
 @OptIn(ExperimentalForeignApi::class)
-internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
+private class IosPlatformLoadDriver : LoadDriver {
     override val capabilities: EngineCapabilities = EngineCapabilities(
         engineName = "Darwin NSURLSession",
         supportsKeepAlive = true,
@@ -90,7 +90,7 @@ internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
             timeoutInterval = requestTimeoutSec,
         )
         mutableRequest.setHTTPMethod(spec.spec.method.name)
-        for ((name, value) in spec.normalizedHeaders) {
+        for ([name, value] in spec.normalizedHeaders) {
             if (!name.equals("content-length", ignoreCase = true)) {
                 mutableRequest.setValue(value = value, forHTTPHeaderField = name)
             }
@@ -187,6 +187,8 @@ internal actual class PlatformLoadDriver actual constructor() : LoadDriver {
         else -> RequestErrorKind.OTHER
     }
 }
+
+internal actual fun createPlatformLoadDriver(): LoadDriver = IosPlatformLoadDriver()
 
 @OptIn(ExperimentalForeignApi::class)
 private class DarwinSessionDelegate(

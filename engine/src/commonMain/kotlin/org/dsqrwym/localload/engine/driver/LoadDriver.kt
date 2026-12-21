@@ -54,4 +54,4 @@ internal interface LoadDriver {
     )
 }
 
-internal expect class PlatformLoadDriver() : LoadDriver
+internal expect fun createPlatformLoadDriver(): LoadDriver

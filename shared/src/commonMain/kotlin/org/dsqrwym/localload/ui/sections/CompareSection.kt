@@ -64,8 +64,11 @@ fun CompareSection(
     val diffScroll = rememberScrollState()
     val labels = history.map { entry ->
         val r = entry.report
-        val tag = r.label?.takeIf { it.isNotBlank() } ?: entry.configSummary?.takeIf { it.isNotBlank() } ?: r.method.name
-        "$tag • ${HumanFormatter.formatRps(r.rps.avg)} RPS • ${HumanFormatter.formatTimestamp(entry.savedAtEpochMs)}"
+        val descriptor = buildList {
+            r.label?.takeIf { it.isNotBlank() }?.let(::add)
+            entry.configSummary?.takeIf { it.isNotBlank() }?.let(::add)
+        }.joinToString(" • ").ifEmpty { r.method.name }
+        "$descriptor • ${HumanFormatter.formatRps(r.rps.avg)} RPS • ${HumanFormatter.formatTimestamp(entry.savedAtEpochMs)}"
     }
     val baseIdx = history.indexOfFirst { it.report.id == baselineId }.takeIf { it >= 0 }
     val currIdx = history.indexOfFirst { it.report.id == currentId }.takeIf { it >= 0 }

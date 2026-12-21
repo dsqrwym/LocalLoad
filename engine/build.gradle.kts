@@ -1,4 +1,3 @@
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -16,7 +15,7 @@ kotlin {
         }
     }
 
-    androidLibrary {
+    android {
         namespace = "org.dsqrwym.localload.engine"
         compileSdk {
             version = release(libs.versions.android.compileSdk.get().toInt()) {
@@ -64,7 +63,6 @@ kotlin {
         }
     }
 
-    @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         browser {
             testTask {
@@ -79,7 +77,7 @@ kotlin {
     }
 
     sourceSets {
-        val nettyMain by creating {
+        val nettyMain = create("nettyMain") {
             dependsOn(commonMain.get())
             dependencies {
                 implementation(libs.netty.codec.http)
@@ -114,11 +112,34 @@ kotlin {
             implementation(libs.kotlinx.coroutines.test)
         }
 
+        webMain.dependencies {
+            implementation(libs.kotlinx.browser)
+        }
+
         named("androidDeviceTest").dependencies {
             implementation(libs.kotlin.test)
             implementation(libs.kotlinx.coroutines.test)
             implementation(libs.androidx.testExt.junit)
             implementation(libs.androidx.espresso.core)
         }
+    }
+}
+
+val testGc = providers.gradleProperty("localload.testGc").orNull
+tasks.named<Test>("jvmTest") {
+    when (testGc) {
+        "zgc-tuned" -> jvmArgs(
+            "-XX:+IgnoreUnrecognizedVMOptions",
+            "-XX:+UseZGC",
+            "-XX:+ZGenerational",
+            "-XX:SoftMaxHeapSize=256m",
+            "-Xmx512m",
+            "-XX:ZUncommitDelay=30",
+        )
+        "zgc-untuned" -> jvmArgs(
+            "-XX:+IgnoreUnrecognizedVMOptions",
+            "-XX:+UseZGC",
+            "-XX:+ZGenerational",
+        )
     }
 }

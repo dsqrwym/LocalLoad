@@ -1,9 +1,12 @@
 package org.dsqrwym.localload.platform
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.ClipEntry
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.awt.FileDialog
 import java.awt.Frame
+import java.awt.datatransfer.StringSelection
 import java.io.File
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -16,7 +19,7 @@ private class JvmPlatformBridge : PlatformBridge {
 
     override suspend fun readStorageFile(fileName: String): Result<String?> = withContext(Dispatchers.IO) {
         runCatching {
-            val file = File(storageDir, sanitizeFileName(fileName))
+            val file = File(storageDir, sanitizeStorageFileName(fileName))
             if (!file.exists()) null else file.readText(Charsets.UTF_8)
         }
     }
@@ -24,8 +27,9 @@ private class JvmPlatformBridge : PlatformBridge {
     override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (!storageDir.exists()) storageDir.mkdirs()
-            val target = File(storageDir, sanitizeFileName(fileName))
-            val tmp = File(storageDir, "${sanitizeFileName(fileName)}.tmp")
+            val safeName = sanitizeStorageFileName(fileName)
+            val target = File(storageDir, safeName)
+            val tmp = File(storageDir, "$safeName.tmp")
             tmp.writeText(content, Charsets.UTF_8)
             try {
                 Files.move(tmp.toPath(), target.toPath(), StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE)
@@ -74,9 +78,10 @@ private class JvmPlatformBridge : PlatformBridge {
             File(path).readText(Charsets.UTF_8)
         }
     }
-
-    private fun sanitizeFileName(name: String): String =
-        name.replace('/', '_').replace('\\', '_').replace("..", "_")
 }
 
 actual fun createDefaultPlatformBridge(): PlatformBridge = JvmPlatformBridge()
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal actual fun createPlainTextClipEntry(text: String): ClipEntry =
+    ClipEntry(StringSelection(text))

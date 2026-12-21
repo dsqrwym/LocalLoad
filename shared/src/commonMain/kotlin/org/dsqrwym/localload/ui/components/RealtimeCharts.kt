@@ -2,23 +2,9 @@ package org.dsqrwym.localload.ui.components
 
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
@@ -37,14 +23,7 @@ import io.github.koalaplot.core.style.AreaStyle
 import io.github.koalaplot.core.style.Axis
 import io.github.koalaplot.core.style.KoalaPlotTheme
 import io.github.koalaplot.core.style.LineStyle
-import io.github.koalaplot.core.xygraph.DefaultPoint
-import io.github.koalaplot.core.xygraph.DoubleLinearAxisModel
-import io.github.koalaplot.core.xygraph.Point
-import io.github.koalaplot.core.xygraph.TickPosition
-import io.github.koalaplot.core.xygraph.XYGraph
-import io.github.koalaplot.core.xygraph.rememberAxisContent
-import io.github.koalaplot.core.xygraph.rememberAxisStyle
-import io.github.koalaplot.core.xygraph.rememberGridStyle
+import io.github.koalaplot.core.xygraph.*
 import org.dsqrwym.localload.engine.metrics.PercentilePoint
 import org.dsqrwym.localload.format.HumanFormatter
 import org.dsqrwym.localload.shared.resources.Res
@@ -53,6 +32,9 @@ import org.dsqrwym.localload.ui.theme.ChartColors
 import org.dsqrwym.localload.viewmodel.LiveChartPoint
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+
+private const val MS_PER_SECOND = 1_000.0
+private const val NS_PER_MS = 1_000_000.0
 
 data class ChartSeries(
     val label: String,
@@ -75,7 +57,7 @@ fun LiveRpsChartCard(
                 ChartSeries(
                     label = "RPS",
                     color = ChartColors.Rps,
-                    points = points.map { it.elapsedMs / 1_000.0 to it.rps },
+                    points = points.map { (val elapsedMs, val rps) -> elapsedMs / MS_PER_SECOND to rps },
                     fillArea = true,
                 )
             )
@@ -102,9 +84,9 @@ fun LiveLatencyChartCard(
             emptyList()
         } else {
             listOf(
-                ChartSeries("P50", ChartColors.P50, points.map { it.elapsedMs / 1_000.0 to it.p50Ms }),
-                ChartSeries("P95", ChartColors.P95, points.map { it.elapsedMs / 1_000.0 to it.p95Ms }),
-                ChartSeries("P99", ChartColors.P99, points.map { it.elapsedMs / 1_000.0 to it.p99Ms }),
+                ChartSeries("P50", ChartColors.P50, points.map { (val elapsedMs, val p50Ms) -> elapsedMs / MS_PER_SECOND to p50Ms }),
+                ChartSeries("P95", ChartColors.P95, points.map { (val elapsedMs, val p95Ms) -> elapsedMs / MS_PER_SECOND to p95Ms }),
+                ChartSeries("P99", ChartColors.P99, points.map { (val elapsedMs, val p99Ms) -> elapsedMs / MS_PER_SECOND to p99Ms }),
             )
         }
     }
@@ -127,13 +109,13 @@ fun PercentileCurveCard(
 ) {
     val chartSeries = remember(seriesList, colors) {
         val nonEmpty = seriesList.filter { it.second.isNotEmpty() }
-        nonEmpty.mapIndexed { idx, (label, pts) ->
+        nonEmpty.mapIndexed { idx, [label, pts] ->
             ChartSeries(
                 label = label,
                 color = colors.getOrElse(idx) { ChartColors.Rps },
                 points = pts.mapIndexed { i, pt ->
                     val x = if (pts.size <= 1) 1.0 else i.toDouble() / (pts.size - 1).toDouble()
-                    x to (pt.latencyNs.toDouble() / 1_000_000.0)
+                    x to (pt.latencyNs.toDouble() / NS_PER_MS)
                 },
                 fillArea = nonEmpty.size == 1,
             )
@@ -167,7 +149,7 @@ private fun LineChartCard(
         series.filter { it.points.isNotEmpty() }.map { s ->
             PlotSeriesData(
                 source = s,
-                points = s.points.map { (x, y) -> DefaultPoint(x, y) },
+                points = s.points.map { [x, y] -> DefaultPoint(x, y) },
             )
         }
     }
@@ -204,17 +186,17 @@ private fun LineChartCard(
                         )
                     }
                     for (entry in plotSeries) {
-                        val s = entry.source
-                        val hoveredPt = hoveredX?.let { targetX -> findNearestPoint(s.points, targetX) }
+                        (val label, val color, val points) = entry.source
+                        val hoveredPt = hoveredX?.let { targetX -> findNearestPoint(points, targetX) }
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Box(
                                 modifier = Modifier
                                     .size(8.dp)
-                                    .background(s.color, CircleShape)
+                                    .background(color, CircleShape)
                             )
                             Spacer(Modifier.width(4.dp))
                             Text(
-                                text = if (hoveredPt != null) "${s.label}: ${yFormatter(hoveredPt.second)}" else s.label,
+                                text = if (hoveredPt != null) "$label: ${yFormatter(hoveredPt.second)}" else label,
                                 style = FluentTheme.typography.caption,
                                 color = if (hoveredPt != null) FluentTheme.colors.text.text.primary else labelColor,
                                 maxLines = 1,
@@ -238,7 +220,7 @@ private fun LineChartCard(
                     )
                 }
             } else {
-                val (minX, maxX, maxY) = remember(plotSeries) {
+                val [minX, maxX, maxY] = remember(plotSeries) {
                     var loX = Double.POSITIVE_INFINITY
                     var hiX = Double.NEGATIVE_INFINITY
                     var hiY = 0.0
@@ -297,7 +279,7 @@ private fun LineChartCard(
                     axis = axisConfig,
                 ) {
                     val axisStyle = rememberAxisStyle(color = gridColor, lineWidth = 1.dp)
-                    val xAxisContent = rememberAxisContent<Double>(
+                    val xAxisContent = rememberAxisContent(
                         style = axisStyle,
                         labels = { value ->
                             Text(
@@ -309,7 +291,7 @@ private fun LineChartCard(
                             )
                         },
                     )
-                    val yAxisContent = rememberAxisContent<Double>(
+                    val yAxisContent = rememberAxisContent(
                         style = axisStyle,
                         labels = { value ->
                             Text(
@@ -352,8 +334,7 @@ private fun LineChartCard(
                             .fillMaxWidth()
                             .height(178.dp),
                     ) {
-                        for (entry in plotSeries) {
-                            val s = entry.source
+                        for ((val s = source, val points) in plotSeries) {
                             val hoveredX = hoverXValue
                             val nearestX = hoveredX?.let { findNearestPoint(s.points, it)?.first }
                             val lineStyle = LineStyle(
@@ -361,9 +342,9 @@ private fun LineChartCard(
                                 strokeWidth = 2.dp,
                             )
                             val dotSymbol: (@Composable (Point<Double, Double>) -> Unit)? =
-                                if (entry.points.size == 1 || nearestX != null) {
+                                if (points.size == 1 || nearestX != null) {
                                     { pt ->
-                                        if (entry.points.size == 1 || pt.x == nearestX) {
+                                        if (points.size == 1 || pt.x == nearestX) {
                                             Box(
                                                 modifier = Modifier
                                                     .size(if (pt.x == nearestX) 8.dp else 6.dp)
@@ -375,9 +356,9 @@ private fun LineChartCard(
                                     null
                                 }
 
-                            if (s.fillArea && entry.points.size > 1) {
+                            if (s.fillArea && points.size > 1) {
                                 AreaPlot(
-                                    data = entry.points,
+                                    data = points,
                                     areaBaseline = AreaBaseline.HorizontalLine(0.0),
                                     areaStyle = AreaStyle(
                                         brush = Brush.verticalGradient(
@@ -391,7 +372,7 @@ private fun LineChartCard(
                                 )
                             } else {
                                 LinePlot(
-                                    data = entry.points,
+                                    data = points,
                                     lineStyle = lineStyle,
                                     symbol = dotSymbol,
                                     animationSpec = snap(),

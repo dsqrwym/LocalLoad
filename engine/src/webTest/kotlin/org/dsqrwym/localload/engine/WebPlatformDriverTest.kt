@@ -1,5 +1,8 @@
+@file:OptIn(ExperimentalWasmJsInterop::class)
+
 package org.dsqrwym.localload.engine
 
+import kotlinx.browser.window
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -7,6 +10,7 @@ import kotlinx.coroutines.cancel
 import kotlinx.coroutines.test.runTest
 import org.dsqrwym.localload.engine.capabilities.EngineLimitation
 import org.dsqrwym.localload.engine.capabilities.currentEngineCapabilities
+import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpOptions
 import org.dsqrwym.localload.engine.config.LoadMode
 import org.dsqrwym.localload.engine.config.LoadTestSpec
@@ -14,6 +18,9 @@ import org.dsqrwym.localload.engine.config.StopCondition
 import org.dsqrwym.localload.engine.config.ValidationResult
 import org.dsqrwym.localload.engine.session.LoadTestSession
 import org.dsqrwym.localload.engine.session.SessionState
+import kotlin.js.ExperimentalWasmJsInterop
+import kotlin.js.JsAny
+import kotlin.js.unsafeCast
 import kotlin.math.roundToLong
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -23,8 +30,25 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlin.time.Duration.Companion.seconds
 
-internal expect fun currentBrowserOrigin(): String?
-internal expect fun karmaBenchUrl(): String?
+private external interface KarmaConfig : JsAny {
+    val localloadBenchUrl: String?
+}
+
+private external interface KarmaGlobal : JsAny {
+    val config: KarmaConfig?
+}
+
+private external interface KarmaWindow : JsAny {
+    val __karma__: KarmaGlobal?
+}
+
+private fun currentBrowserOrigin(): String? =
+    runCatching { window.location.origin }.getOrNull()?.takeIf { it.isNotBlank() && it != "null" }
+
+private fun karmaBenchUrl(): String? =
+    runCatching { window.unsafeCast<KarmaWindow>().__karma__?.config?.localloadBenchUrl }
+        .getOrNull()
+        ?.takeIf { it.isNotBlank() }
 
 class WebPlatformDriverTest {
     private suspend fun runOnRealDispatcher(spec: LoadTestSpec): SessionState {
@@ -70,11 +94,38 @@ class WebPlatformDriverTest {
                 )
             )
         )
-        assertEquals(20L, completed.report.successCount)
+        assertEquals(
+            20L,
+            completed.report.successCount,
+            "errors=${completed.report.errorCounts} status=${completed.report.statusCounts} elapsed=${completed.report.elapsedMs} origin=$origin",
+        )
         assertEquals(0L, completed.report.errorCount)
         assertTrue(completed.report.totalBodyBytesRead > 0L)
         assertNull(completed.report.totalWireBytesRead)
         assertNull(completed.report.wireBytesPerSec)
+    }
+
+    @Test
+    fun executesPostWithBodyAndCustomHeadersAgainstSameOriginPort() = runTest(timeout = 30.seconds) {
+        val origin = currentBrowserOrigin() ?: return@runTest
+        val completed = assertIs<SessionState.Completed>(
+            runOnRealDispatcher(
+                LoadTestSpec(
+                    url = "$origin/",
+                    method = HttpMethod.POST,
+                    headers = mapOf(
+                        "X-Custom-Header" to "localload-web",
+                        "Content-Type" to "application/json",
+                    ),
+                    body = """{"ping":true}""".encodeToByteArray(),
+                    mode = LoadMode.ClosedLoop(concurrency = 2),
+                    stopCondition = StopCondition.TotalRequests(5L),
+                )
+            )
+        )
+        assertEquals(5L, completed.report.totalRequests)
+        assertTrue(completed.report.errorCounts.isEmpty(), "Unexpected transport errors: ${completed.report.errorCounts}")
+        assertEquals(5L, completed.report.statusCounts.values.sum())
     }
 
     @Test

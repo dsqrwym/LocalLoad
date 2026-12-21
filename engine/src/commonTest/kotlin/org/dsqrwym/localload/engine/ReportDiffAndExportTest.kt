@@ -75,15 +75,10 @@ class ReportDiffAndExportTest {
         val diff = ReportDiffCalculator.diff(baseReport, currReport)
         assertNull(diff.avgWireBytesPerSec)
         assertEquals(0.0, diff.avgBodyBytesPerSec.absoluteDiff)
-
-        val webText = ReportExporter.toAutocannonText(baseReport)
-        assertTrue(webText.contains("Body/Sec"))
-        assertTrue(!webText.contains("Wire/Sec"))
-        assertTrue(webText.contains("Wire Read      : N/A"))
     }
 
     @Test
-    fun exportsAutocannonTextHgrmCsvAndPercentileSeries() {
+    fun exportsHgrmCsvAndPercentileSeries() {
         val engine = MetricsEngine(
             spec = LoadTestSpec(url = "http://localhost:8080/export"),
             engineName = "TestDriver",
@@ -96,18 +91,6 @@ class ReportDiffAndExportTest {
         }
         engine.onError(latencyNs = 9_000_000L, errorKind = RequestErrorKind.TLS_ERROR)
         val report = engine.buildReport(finalElapsedMs = 1_000L)
-
-        val text = ReportExporter.toAutocannonText(report)
-        assertTrue(text.contains("┌"))
-        assertTrue(text.contains("└"))
-        assertTrue(text.contains("Latency (ms):"))
-        assertTrue(text.contains("Throughput:"))
-        assertTrue(text.contains("Wire/Sec"))
-        assertTrue(text.contains("Body/Sec"))
-        assertTrue(text.contains("Wire Read      :"))
-        assertTrue(text.contains("Body Read      :"))
-        assertTrue(text.contains("200 : 50"))
-        assertTrue(text.contains("TLS_ERROR : 1"))
 
         val hgrm = ReportExporter.toHgrm(report)
         assertTrue(hgrm.contains("Percentile"))

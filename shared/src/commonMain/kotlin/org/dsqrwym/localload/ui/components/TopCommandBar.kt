@@ -1,114 +1,20 @@
 package org.dsqrwym.localload.ui.components
 
-import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
-import io.github.composefluent.ExperimentalFluentApi
 import io.github.composefluent.FluentTheme
-import io.github.composefluent.component.FlyoutPlacement
-import io.github.composefluent.component.Icon
-import io.github.composefluent.component.MenuFlyoutContainer
-import io.github.composefluent.component.MenuFlyoutItem
-import io.github.composefluent.component.SegmentedButton
-import io.github.composefluent.component.SegmentedControl
-import io.github.composefluent.component.SubtleButton
-import io.github.composefluent.component.TeachingTipContainer
-import io.github.composefluent.component.Text
-import io.github.composefluent.component.TooltipBox
+import io.github.composefluent.component.*
 import io.github.composefluent.icons.Icons
-import io.github.composefluent.icons.regular.BranchCompare
-import io.github.composefluent.icons.regular.Checkmark
-import io.github.composefluent.icons.regular.DarkTheme
-import io.github.composefluent.icons.regular.Document
-import io.github.composefluent.icons.regular.Gauge
-import io.github.composefluent.icons.regular.History
-import io.github.composefluent.icons.regular.Info
-import io.github.composefluent.icons.regular.LocalLanguage
-import io.github.composefluent.icons.regular.WeatherMoon
-import io.github.composefluent.icons.regular.WeatherSunny
-import org.dsqrwym.localload.shared.resources.Res
-import org.dsqrwym.localload.shared.resources.app_subtitle
-import org.dsqrwym.localload.shared.resources.app_title
-import org.dsqrwym.localload.shared.resources.guide_body
-import org.dsqrwym.localload.shared.resources.guide_title
-import org.dsqrwym.localload.shared.resources.hint_engine_prefix
-import org.dsqrwym.localload.shared.resources.language_en
-import org.dsqrwym.localload.shared.resources.language_es
-import org.dsqrwym.localload.shared.resources.language_label
-import org.dsqrwym.localload.shared.resources.language_system
-import org.dsqrwym.localload.shared.resources.language_zh
-import org.dsqrwym.localload.shared.resources.tab_compare
-import org.dsqrwym.localload.shared.resources.tab_history
-import org.dsqrwym.localload.shared.resources.tab_report
-import org.dsqrwym.localload.shared.resources.tab_runner
-import org.dsqrwym.localload.shared.resources.theme_dark
-import org.dsqrwym.localload.shared.resources.theme_label
-import org.dsqrwym.localload.shared.resources.theme_light
-import org.dsqrwym.localload.shared.resources.theme_system
-import org.dsqrwym.localload.shared.resources.tooltip_language
-import org.dsqrwym.localload.shared.resources.tooltip_quick_guide
-import org.dsqrwym.localload.shared.resources.tooltip_theme
+import io.github.composefluent.icons.regular.*
+import org.dsqrwym.localload.shared.resources.*
 import org.dsqrwym.localload.storage.AppLanguage
 import org.dsqrwym.localload.storage.AppThemeMode
 import org.dsqrwym.localload.viewmodel.AppTab
 import org.jetbrains.compose.resources.stringResource
-
-@Composable
-fun FluentDivider(modifier: Modifier = Modifier) {
-    Box(
-        modifier = modifier
-            .fillMaxWidth()
-            .height(1.dp)
-            .background(FluentTheme.colors.stroke.divider.default)
-    )
-}
-
-@OptIn(ExperimentalFluentApi::class, ExperimentalFoundationApi::class)
-@Composable
-fun FluentTooltip(
-    text: String,
-    modifier: Modifier = Modifier,
-    content: @Composable () -> Unit,
-) {
-    TooltipBox(
-        tooltip = {
-            Text(
-                text = text,
-                style = FluentTheme.typography.caption,
-            )
-        },
-        modifier = modifier,
-        content = content,
-    )
-}
-
-@Composable
-fun InfoTipIcon(
-    text: String,
-    modifier: Modifier = Modifier,
-) {
-    FluentTooltip(text = text, modifier = modifier) {
-        Icon(
-            imageVector = Icons.Regular.Info,
-            contentDescription = text,
-            tint = FluentTheme.colors.text.text.tertiary,
-            modifier = Modifier.size(14.dp),
-        )
-    }
-}
 
 @Composable
 fun TopCommandBar(
@@ -232,7 +138,7 @@ private fun IconPreferenceButtons(
         MenuFlyoutContainer(
             placement = FlyoutPlacement.BottomAlignedEnd,
             flyout = {
-                for ((mode, label, icon) in themeOptions) {
+                for ([mode, label, icon] in themeOptions) {
                     MenuFlyoutItem(
                         selected = themeMode == mode,
                         onSelectedChanged = {
@@ -268,7 +174,7 @@ private fun IconPreferenceButtons(
         MenuFlyoutContainer(
             placement = FlyoutPlacement.BottomAlignedEnd,
             flyout = {
-                for ((lang, label) in languageOptions) {
+                for ([lang, label] in languageOptions) {
                     MenuFlyoutItem(
                         selected = language == lang,
                         onSelectedChanged = {

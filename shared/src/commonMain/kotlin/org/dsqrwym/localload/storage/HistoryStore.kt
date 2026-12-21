@@ -45,19 +45,19 @@ class HistoryStore(
         rawJson: String,
     ): Result<Pair<List<HistoryEntry>, Int>> {
         val imported = HistoryJsonCodec.decodeHistory(rawJson).getOrElse { return Result.failure(it) }
-        val existingIds = current.mapTo(mutableSetOf()) { it.report.id }
-        val newEntries = imported.filter { it.report.id !in existingIds }
-        val merged = (imported + current.filter { imp -> imported.none { it.report.id == imp.report.id } })
+        val uniqueImported = imported.distinctBy { it.report.id }
+        val importedIds = uniqueImported.mapTo(HashSet()) { it.report.id }
+        val merged = (uniqueImported + current.filterNot { it.report.id in importedIds })
             .sortedByDescending { it.savedAtEpochMs }
             .take(MAX_HISTORY_ENTRIES)
-        return saveHistory(merged).map { merged to newEntries.size.coerceAtLeast(if (imported.isNotEmpty()) imported.size else 0) }
+        return saveHistory(merged).map { merged to uniqueImported.size }
     }
 
     fun exportAllJson(entries: List<HistoryEntry>): String =
         HistoryJsonCodec.encodeHistory(entries)
 
-    fun exportReportJson(report: LoadTestReport): String =
-        HistoryJsonCodec.encodeSingleReport(report, savedAtEpochMs = clockEpochMs())
+    fun exportReportJson(report: LoadTestReport, configSummary: String? = null): String =
+        HistoryJsonCodec.encodeSingleReport(report, savedAtEpochMs = clockEpochMs(), configSummary = configSummary)
 
     suspend fun loadPresets(): Result<List<RequestPreset>> =
         bridge.readStorageFile(PRESETS_FILE_NAME).mapCatching { content ->

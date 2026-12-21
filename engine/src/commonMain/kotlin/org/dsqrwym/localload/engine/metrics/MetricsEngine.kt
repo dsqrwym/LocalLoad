@@ -3,21 +3,9 @@ package org.dsqrwym.localload.engine.metrics
 import io.github.dsqrwym.hdrhistogram.Histogram
 import io.github.dsqrwym.hdrhistogram.Recorder
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
-import org.dsqrwym.localload.engine.config.HISTOGRAM_HIGHEST_NS
-import org.dsqrwym.localload.engine.config.HISTOGRAM_LOWEST_NS
-import org.dsqrwym.localload.engine.config.HISTOGRAM_SIGNIFICANT_DIGITS
-import org.dsqrwym.localload.engine.config.HTTP_STATUS_MIN
-import org.dsqrwym.localload.engine.config.HTTP_STATUS_SLOTS
-import org.dsqrwym.localload.engine.config.HTTP_SUCCESS_MAX
-import org.dsqrwym.localload.engine.config.HTTP_SUCCESS_MIN
-import org.dsqrwym.localload.engine.config.INITIAL_SECOND_BUCKETS_CAPACITY
-import org.dsqrwym.localload.engine.config.LoadTestSpec
-import org.dsqrwym.localload.engine.config.MS_PER_SECOND
+import org.dsqrwym.localload.engine.config.*
 import org.dsqrwym.localload.engine.driver.MetricsSink
-import kotlin.concurrent.atomics.AtomicBoolean
-import kotlin.concurrent.atomics.AtomicLong
-import kotlin.concurrent.atomics.AtomicLongArray
-import kotlin.concurrent.atomics.ExperimentalAtomicApi
+import kotlin.concurrent.atomics.*
 import kotlin.math.roundToLong
 import kotlin.math.sqrt
 
@@ -32,6 +20,7 @@ internal class MetricsEngine(
     private val startedAtEpochMs: Long,
     private val runId: String,
     private val supportsWireByteCounts: Boolean = true,
+    initialRecordingActive: Boolean = (spec.warmupMs == 0L),
 ) : MetricsSink {
     private val recorder = Recorder(
         lowestDiscernibleValue = HISTOGRAM_LOWEST_NS,
@@ -46,7 +35,7 @@ internal class MetricsEngine(
     private val maxRecordableNs = totalHistogram.highestRecordableValue
     private var recycledIntervalHistogram: Histogram? = null
 
-    private val recordingActive = AtomicBoolean(spec.warmupMs == 0L)
+    private val recordingActive = AtomicBoolean(initialRecordingActive)
     private val coCorrectedUsed = AtomicBoolean(false)
 
     private val totalRequests = AtomicLong(0L)
@@ -57,19 +46,18 @@ internal class MetricsEngine(
     private val totalBodyBytesRead = AtomicLong(0L)
     private val overflowLatencyCount = AtomicLong(0L)
 
-    private val intervalRequests = AtomicLong(0L)
-    private val intervalWireBytes = AtomicLong(0L)
-    private val intervalBodyBytes = AtomicLong(0L)
-    private val secondRequests = AtomicLong(0L)
-    private val secondWireBytes = AtomicLong(0L)
-    private val secondBodyBytes = AtomicLong(0L)
-
     private val statusCodeCounts = AtomicLongArray(HTTP_STATUS_SLOTS)
     private val errorKindCounts = AtomicLongArray(RequestErrorKind.entries.size)
 
     // 仅由单线程 sample() / buildReport() 访问，不在热路径触碰。
     private var lastSampleElapsedMs = 0L
+    private var lastSampleCompletedResponses = 0L
+    private var lastSampleWireBytes = 0L
+    private var lastSampleBodyBytes = 0L
     private var lastSecondMarkMs = 0L
+    private var lastSecondCompletedResponses = 0L
+    private var lastSecondWireBytes = 0L
+    private var lastSecondBodyBytes = 0L
     private var secondRpsBuckets = LongArray(INITIAL_SECOND_BUCKETS_CAPACITY)
     private var secondWireByteBuckets = LongArray(INITIAL_SECOND_BUCKETS_CAPACITY)
     private var secondBodyByteBuckets = LongArray(INITIAL_SECOND_BUCKETS_CAPACITY)
@@ -93,9 +81,7 @@ internal class MetricsEngine(
 
     override fun onWireBytesRead(bytes: Long) {
         if (!supportsWireByteCounts || !recordingActive.load() || bytes <= 0L) return
-        totalWireBytesRead.fetchAndAdd(bytes)
-        intervalWireBytes.fetchAndAdd(bytes)
-        secondWireBytes.fetchAndAdd(bytes)
+        totalWireBytesRead += bytes
     }
 
     override fun onSuccess(
@@ -107,24 +93,20 @@ internal class MetricsEngine(
         if (!recordingActive.load()) return
 
         recordLatency(latencyNs, expectedIntervalNs)
-        totalRequests.fetchAndAdd(1L)
-        completedResponses.fetchAndAdd(1L)
+        totalRequests += 1L
+        completedResponses += 1L
         if (statusCode in HTTP_SUCCESS_MIN..HTTP_SUCCESS_MAX) {
-            successCount.fetchAndAdd(1L)
+            successCount += 1L
         } else {
-            errorCount.fetchAndAdd(1L)
+            errorCount += 1L
         }
         if (bodyBytesRead > 0L) {
-            totalBodyBytesRead.fetchAndAdd(bodyBytesRead)
-            intervalBodyBytes.fetchAndAdd(bodyBytesRead)
-            secondBodyBytes.fetchAndAdd(bodyBytesRead)
+            totalBodyBytesRead += bodyBytesRead
         }
-        intervalRequests.fetchAndAdd(1L)
-        secondRequests.fetchAndAdd(1L)
 
         val statusSlot = statusCode - HTTP_STATUS_MIN
         if (statusSlot in 0 until HTTP_STATUS_SLOTS) {
-            statusCodeCounts.fetchAndAddAt(statusSlot, 1L)
+            val _ = statusCodeCounts.fetchAndAddAt(statusSlot, 1L)
         }
     }
 
@@ -136,16 +118,16 @@ internal class MetricsEngine(
         if (!recordingActive.load()) return
 
         // Transport/timeout failures increment error counters only; never pollute HTTP response latency or Req/Sec.
-        totalRequests.fetchAndAdd(1L)
-        errorCount.fetchAndAdd(1L)
-        errorKindCounts.fetchAndAddAt(errorKind.ordinal, 1L)
+        totalRequests += 1L
+        errorCount += 1L
+        val _ = errorKindCounts.fetchAndAddAt(errorKind.ordinal, 1L)
     }
 
     private fun recordLatency(latencyNs: Long, expectedIntervalNs: Long) {
         val clampedNs = when {
             latencyNs < 0L -> 0L
             latencyNs > maxRecordableNs -> {
-                overflowLatencyCount.fetchAndAdd(1L)
+                overflowLatencyCount += 1L
                 maxRecordableNs
             }
             else -> latencyNs
@@ -170,10 +152,18 @@ internal class MetricsEngine(
         val dtMs = (elapsedMs - lastSampleElapsedMs).coerceAtLeast(1L)
         lastSampleElapsedMs = elapsedMs
 
-        val reqInInterval = intervalRequests.exchange(0L)
-        val wireBytesInInterval = if (supportsWireByteCounts) intervalWireBytes.exchange(0L) else 0L
-        val bodyBytesInInterval = intervalBodyBytes.exchange(0L)
-        flushElapsedSecondBuckets(elapsedMs)
+        val currentCompleted = completedResponses.load()
+        val currentWireBytes = if (supportsWireByteCounts) totalWireBytesRead.load() else 0L
+        val currentBodyBytes = totalBodyBytesRead.load()
+
+        val reqInInterval = (currentCompleted - lastSampleCompletedResponses).coerceAtLeast(0L)
+        val wireBytesInInterval = (currentWireBytes - lastSampleWireBytes).coerceAtLeast(0L)
+        val bodyBytesInInterval = (currentBodyBytes - lastSampleBodyBytes).coerceAtLeast(0L)
+        lastSampleCompletedResponses = currentCompleted
+        lastSampleWireBytes = currentWireBytes
+        lastSampleBodyBytes = currentBodyBytes
+
+        flushElapsedSecondBuckets(elapsedMs, currentCompleted, currentWireBytes, currentBodyBytes)
 
         val total = totalRequests.load()
         val errors = errorCount.load()
@@ -184,8 +174,8 @@ internal class MetricsEngine(
             totalRequests = total,
             successCount = successCount.load(),
             errorCount = errors,
-            totalWireBytesRead = if (supportsWireByteCounts) totalWireBytesRead.load() else null,
-            totalBodyBytesRead = totalBodyBytesRead.load(),
+            totalWireBytesRead = if (supportsWireByteCounts) currentWireBytes else null,
+            totalBodyBytesRead = currentBodyBytes,
             currentRps = reqInInterval.toDouble() * MS_PER_SECOND / dtMs.toDouble(),
             currentWireBytesPerSec = if (supportsWireByteCounts) {
                 wireBytesInInterval.toDouble() * MS_PER_SECOND / dtMs.toDouble()
@@ -209,10 +199,13 @@ internal class MetricsEngine(
         recycledIntervalHistogram = finalInterval
         totalHistogram.add(finalInterval)
 
-        intervalRequests.exchange(0L)
-        if (supportsWireByteCounts) intervalWireBytes.exchange(0L)
-        intervalBodyBytes.exchange(0L)
-        flushFinalSecondBucket(finalElapsedMs)
+        val finalCompleted = completedResponses.load()
+        val finalWireBytes = if (supportsWireByteCounts) totalWireBytesRead.load() else 0L
+        val finalBodyBytes = totalBodyBytesRead.load()
+        lastSampleCompletedResponses = finalCompleted
+        lastSampleWireBytes = finalWireBytes
+        lastSampleBodyBytes = finalBodyBytes
+        flushFinalSecondBucket(finalElapsedMs, finalCompleted, finalWireBytes, finalBodyBytes)
 
         val total = totalRequests.load()
         val successes = successCount.load()
@@ -288,13 +281,22 @@ internal class MetricsEngine(
         )
     }
 
-    private fun flushElapsedSecondBuckets(elapsedMs: Long) {
+    private fun flushElapsedSecondBuckets(
+        elapsedMs: Long,
+        currentCompleted: Long,
+        currentWireBytes: Long,
+        currentBodyBytes: Long,
+    ) {
         val elapsedSinceLastSecMs = elapsedMs - lastSecondMarkMs
         if (elapsedSinceLastSecMs < MS_PER_SECOND) return
 
-        val req = secondRequests.exchange(0L)
-        val wireBytes = if (supportsWireByteCounts) secondWireBytes.exchange(0L) else 0L
-        val bodyBytes = secondBodyBytes.exchange(0L)
+        val req = (currentCompleted - lastSecondCompletedResponses).coerceAtLeast(0L)
+        val wireBytes = (currentWireBytes - lastSecondWireBytes).coerceAtLeast(0L)
+        val bodyBytes = (currentBodyBytes - lastSecondBodyBytes).coerceAtLeast(0L)
+        lastSecondCompletedResponses = currentCompleted
+        lastSecondWireBytes = currentWireBytes
+        lastSecondBodyBytes = currentBodyBytes
+
         val scale = MS_PER_SECOND.toDouble() / elapsedSinceLastSecMs.toDouble()
         appendSecondBucket(
             rps = (req.toDouble() * scale).roundToLong(),
@@ -304,10 +306,18 @@ internal class MetricsEngine(
         lastSecondMarkMs = elapsedMs
     }
 
-    private fun flushFinalSecondBucket(finalElapsedMs: Long) {
-        val remainingReq = secondRequests.exchange(0L)
-        val remainingWireBytes = if (supportsWireByteCounts) secondWireBytes.exchange(0L) else 0L
-        val remainingBodyBytes = secondBodyBytes.exchange(0L)
+    private fun flushFinalSecondBucket(
+        finalElapsedMs: Long,
+        finalCompleted: Long,
+        finalWireBytes: Long,
+        finalBodyBytes: Long,
+    ) {
+        val remainingReq = (finalCompleted - lastSecondCompletedResponses).coerceAtLeast(0L)
+        val remainingWireBytes = (finalWireBytes - lastSecondWireBytes).coerceAtLeast(0L)
+        val remainingBodyBytes = (finalBodyBytes - lastSecondBodyBytes).coerceAtLeast(0L)
+        lastSecondCompletedResponses = finalCompleted
+        lastSecondWireBytes = finalWireBytes
+        lastSecondBodyBytes = finalBodyBytes
         if (remainingReq == 0L && remainingWireBytes == 0L && remainingBodyBytes == 0L) return
 
         val spanMs = finalElapsedMs - lastSecondMarkMs

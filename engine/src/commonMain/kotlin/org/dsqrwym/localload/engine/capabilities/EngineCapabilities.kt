@@ -1,6 +1,6 @@
 package org.dsqrwym.localload.engine.capabilities
 
-import org.dsqrwym.localload.engine.driver.PlatformLoadDriver
+import org.dsqrwym.localload.engine.driver.createPlatformLoadDriver
 
 public enum class EngineLimitation {
     BROWSER_CORS_RESTRICTED,
@@ -34,4 +34,4 @@ public enum class RequestErrorKind {
     OTHER,
 }
 
-public fun currentEngineCapabilities(): EngineCapabilities = PlatformLoadDriver().capabilities
+public fun currentEngineCapabilities(): EngineCapabilities = createPlatformLoadDriver().capabilities

@@ -2,6 +2,7 @@ package org.dsqrwym.localload.engine.driver.netty
 
 import io.netty.buffer.ByteBuf
 import io.netty.buffer.Unpooled
+import io.netty.handler.codec.http.HttpDecoderConfig
 import io.netty.handler.codec.http.HttpMessage
 import io.netty.handler.codec.http.HttpResponseDecoder
 import io.netty.handler.codec.http2.DefaultHttp2Headers
@@ -36,8 +37,8 @@ internal fun encodeHttp11RedirectRequest(
     bodyBytes: ByteArray,
 ): ByteArray {
     val headers = ArrayList<Pair<String, String>>(spec.normalizedHeaders.size + 1)
-    for ((name, value) in spec.normalizedHeaders) {
-        val lower = name.asciiLowercase()
+    for ([name, value] in spec.normalizedHeaders) {
+        val lower = name.lowercase()
         if (lower == "host" || lower == "content-length" || lower == "transfer-encoding") {
             continue
         }
@@ -74,8 +75,8 @@ internal fun buildHttp2Headers(spec: PreparedRequestSpec): Http2Headers {
         .scheme(spec.url.scheme)
         .authority(spec.url.hostHeader)
         .path(spec.url.pathAndQuery)
-    for ((rawName, value) in spec.normalizedHeaders) {
-        val lower = rawName.asciiLowercase()
+    for ([rawName, value] in spec.normalizedHeaders) {
+        val lower = rawName.lowercase()
         // RFC 9113 forbids connection-specific headers and replaces Host with :authority.
         if (
             lower == "host" ||
@@ -98,10 +99,11 @@ internal fun buildHttp2Headers(spec: PreparedRequestSpec): Http2Headers {
 internal class LoadHttpResponseDecoder(
     private val isHeadMethod: Boolean,
 ) : HttpResponseDecoder(
-    MAX_INITIAL_LINE_LENGTH,
-    MAX_HEADER_SIZE,
-    MAX_CHUNK_SIZE,
-    false,
+    HttpDecoderConfig()
+        .setMaxInitialLineLength(MAX_INITIAL_LINE_LENGTH)
+        .setMaxHeaderSize(MAX_HEADER_SIZE)
+        .setMaxChunkSize(MAX_CHUNK_SIZE)
+        .setValidateHeaders(false),
 ) {
     override fun isContentAlwaysEmpty(msg: HttpMessage): Boolean {
         return isHeadMethod || super.isContentAlwaysEmpty(msg)
@@ -119,7 +121,7 @@ private fun buildRawHttp11Bytes(
         append(' ')
         append(pathAndQuery)
         append(" HTTP/1.1\r\n")
-        for ((name, value) in headers) {
+        for ([name, value] in headers) {
             append(name)
             append(": ")
             append(value)
@@ -134,10 +136,4 @@ private fun buildRawHttp11Bytes(
     out.write(headBytes)
     out.write(bodyBytes)
     return out.toByteArray()
-}
-
-private fun String.asciiLowercase(): String = buildString(length) {
-    for (ch in this@asciiLowercase) {
-        append(if (ch in 'A'..'Z') (ch.code + 32).toChar() else ch)
-    }
 }

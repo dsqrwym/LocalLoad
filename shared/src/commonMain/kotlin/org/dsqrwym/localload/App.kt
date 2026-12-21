@@ -1,46 +1,60 @@
 package org.dsqrwym.localload
 
-import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.remember
+import androidx.compose.animation.*
+import androidx.compose.foundation.background
+import androidx.compose.foundation.hoverable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsHoveredAsState
+import androidx.compose.foundation.layout.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
-import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
+import io.github.composefluent.FluentTheme
+import io.github.composefluent.background.ElevationDefaults
 import io.github.composefluent.background.Mica
-import io.github.composefluent.component.Button
+import io.github.composefluent.background.elevation
 import io.github.composefluent.component.InfoBar
+import io.github.composefluent.component.InfoBarDefaults
 import io.github.composefluent.component.InfoBarSeverity
 import io.github.composefluent.component.Text
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import org.dsqrwym.localload.di.AppContainer
 import org.dsqrwym.localload.platform.ProvideAppLocale
-import org.dsqrwym.localload.shared.resources.Res
-import org.dsqrwym.localload.shared.resources.action_close
+import org.dsqrwym.localload.platform.createPlainTextClipEntry
 import org.dsqrwym.localload.ui.components.JsonTransferDialog
 import org.dsqrwym.localload.ui.components.TopCommandBar
 import org.dsqrwym.localload.ui.components.bannerText
-import org.dsqrwym.localload.ui.sections.CompareSection
-import org.dsqrwym.localload.ui.sections.HistorySection
-import org.dsqrwym.localload.ui.sections.ReportSection
-import org.dsqrwym.localload.ui.sections.RunnerCallbacks
-import org.dsqrwym.localload.ui.sections.RunnerSection
+import org.dsqrwym.localload.ui.sections.*
 import org.dsqrwym.localload.ui.theme.LocalLoadTheme
 import org.dsqrwym.localload.viewmodel.AppTab
 import org.dsqrwym.localload.viewmodel.BannerSeverity
-import org.jetbrains.compose.resources.stringResource
+import org.dsqrwym.localload.viewmodel.FeedbackBanner
 
-@Suppress("DEPRECATION")
 @Composable
 fun App(container: AppContainer) {
     val vm = container.viewModel
     val uiState by vm.uiState.collectAsState()
-    val clipboard = LocalClipboardManager.current
+    val clipboard = LocalClipboard.current
+    val clipboardScope = rememberCoroutineScope()
+    val copyToClipboard: (String) -> Unit = remember(clipboard, clipboardScope, vm) {
+        { text ->
+            clipboardScope.launch {
+                runCatching {
+                    clipboard.setClipEntry(createPlainTextClipEntry(text))
+                }.onFailure {
+                    if (it is CancellationException) {
+                        ensureActive()
+                    }
+                }.onSuccess {
+                    vm.notifyCopied()
+                }
+            }
+        }
+    }
 
     val runnerCallbacks = remember(vm) {
         RunnerCallbacks(
@@ -71,6 +85,7 @@ fun App(container: AppContainer) {
             onFollowRedirectsChange = vm::updateFollowRedirects,
             onAllowInsecureTlsChange = vm::updateAllowInsecureTls,
             onPipeliningChange = vm::updatePipelining,
+            onIoThreadsChange = vm::updateIoThreads,
             onConnectTimeoutChange = vm::updateConnectTimeoutMs,
             onRequestTimeoutChange = vm::updateRequestTimeoutMs,
             onAutoStopChange = vm::updateAutoStopOnError,
@@ -80,10 +95,7 @@ fun App(container: AppContainer) {
             onApplyPreset = vm::applyPreset,
             onDeletePreset = vm::deletePreset,
             onNormalizeInputs = vm::normalizeFormBounds,
-            onCopySummary = { text ->
-                clipboard.setText(AnnotatedString(text))
-                vm.notifyCopied()
-            },
+            onCopySummary = copyToClipboard,
             onViewFullReport = { vm.selectTab(AppTab.REPORT) },
             onStart = vm::startTest,
             onStop = vm::stopTest,
@@ -108,28 +120,6 @@ fun App(container: AppContainer) {
                             onLanguageChange = vm::setLanguage,
                         )
 
-                        uiState.banner?.let { banner ->
-                            val severity = when (banner.severity) {
-                                BannerSeverity.INFO -> InfoBarSeverity.Informational
-                                BannerSeverity.SUCCESS -> InfoBarSeverity.Success
-                                BannerSeverity.WARNING -> InfoBarSeverity.Warning
-                                BannerSeverity.ERROR -> InfoBarSeverity.Critical
-                            }
-                            InfoBar(
-                                title = { Text(bannerText(banner)) },
-                                message = {},
-                                severity = severity,
-                                closeAction = {
-                                    Button(onClick = vm::dismissBanner) {
-                                        Text(stringResource(Res.string.action_close))
-                                    }
-                                },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 20.dp, vertical = 6.dp),
-                            )
-                        }
-
                         when (uiState.selectedTab) {
                             AppTab.RUNNER -> RunnerSection(
                                 form = uiState.form,
@@ -152,10 +142,7 @@ fun App(container: AppContainer) {
                                     uiState.activeReport?.id == uiState.baselineReportId,
                                 onSetBaseline = vm::setBaseline,
                                 onCompare = vm::openCompareWith,
-                                onCopyText = { text ->
-                                    clipboard.setText(AnnotatedString(text))
-                                    vm.notifyCopied()
-                                },
+                                onCopyText = copyToClipboard,
                                 onExport = vm::exportReport,
                             )
 
@@ -181,13 +168,70 @@ fun App(container: AppContainer) {
                         }
                     }
 
+                    // Windows 11 floating toast: anchored bottom-end, auto-dismissed, hover-to-pause.
+                    val lastBannerHolder = remember { BannerHolder() }
+                    val activeBanner = uiState.banner
+                    SideEffect {
+                        if (activeBanner != null) {
+                            lastBannerHolder.value = activeBanner
+                        }
+                    }
+                    val displayBanner = activeBanner ?: lastBannerHolder.value
+                    val toastInteraction = remember { MutableInteractionSource() }
+                    val toastHovered by toastInteraction.collectIsHoveredAsState()
+                    LaunchedEffect(activeBanner?.id, toastHovered) {
+                        if (activeBanner != null) {
+                            vm.setBannerAutoDismissPaused(toastHovered)
+                        }
+                    }
+
+                    AnimatedVisibility(
+                        visible = activeBanner != null,
+                        enter = fadeIn() + slideInVertically { it / 2 },
+                        exit = fadeOut() + slideOutVertically { it / 2 },
+                        modifier = Modifier
+                            .align(Alignment.BottomEnd)
+                            .padding(20.dp),
+                    ) {
+                        displayBanner?.let { banner ->
+                            val severity = when (banner.severity) {
+                                BannerSeverity.INFO -> InfoBarSeverity.Informational
+                                BannerSeverity.SUCCESS -> InfoBarSeverity.Success
+                                BannerSeverity.WARNING -> InfoBarSeverity.Warning
+                                BannerSeverity.ERROR -> InfoBarSeverity.Critical
+                            }
+                            val toastShape = FluentTheme.shapes.control
+                            Box(
+                                modifier = Modifier
+                                    .widthIn(min = 260.dp, max = 440.dp)
+                                    .hoverable(toastInteraction)
+                                    .elevation(
+                                        elevation = ElevationDefaults.tooltip,
+                                        shape = toastShape,
+                                    )
+                                    .background(
+                                        color = FluentTheme.colors.background.solid.secondary,
+                                        shape = toastShape,
+                                    ),
+                            ) {
+                                InfoBar(
+                                    title = { Text(bannerText(banner)) },
+                                    message = {},
+                                    severity = severity,
+                                    closeAction = {
+                                        InfoBarDefaults.CloseActionButton(onClick = vm::dismissBanner)
+                                    },
+                                )
+                            }
+                        }
+                    }
+
                     JsonTransferDialog(
                         state = uiState.transferDialog,
                         onUpdateImportText = vm::updateImportDialogText,
                         onConfirmImport = vm::importHistoryJson,
                         onCopyContent = { text ->
-                            clipboard.setText(AnnotatedString(text))
-                            vm.notifyCopied()
+                            copyToClipboard(text)
                             vm.dismissTransferDialog()
                         },
                         onDismiss = vm::dismissTransferDialog,
@@ -197,3 +241,5 @@ fun App(container: AppContainer) {
         }
     }
 }
+
+private class BannerHolder(var value: FeedbackBanner? = null)

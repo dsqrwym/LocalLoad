@@ -1,17 +1,18 @@
 package org.dsqrwym.localload.platform
 
-internal expect fun webLocalStorageGet(key: String): String?
-internal expect fun webLocalStorageSet(key: String, value: String)
+import kotlinx.browser.localStorage
+
+private const val STORAGE_KEY_PREFIX = "localload:"
 
 private class WebPlatformBridge : PlatformBridge {
     override val supportsNativeFileDialogs: Boolean = false
 
     override suspend fun readStorageFile(fileName: String): Result<String?> = runCatching {
-        webLocalStorageGet("localload:$fileName")
+        localStorage.getItem("$STORAGE_KEY_PREFIX$fileName")
     }
 
     override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> = runCatching {
-        webLocalStorageSet("localload:$fileName", content)
+        localStorage.setItem("$STORAGE_KEY_PREFIX$fileName", content)
     }
 
     override suspend fun saveExportFile(suggestedFileName: String, content: String): Result<String?> =

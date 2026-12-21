@@ -1,15 +1,10 @@
 package org.dsqrwym.localload.platform
 
+import androidx.compose.ui.ExperimentalComposeUiApi
+import androidx.compose.ui.platform.ClipEntry
+import kotlinx.cinterop.BetaInteropApi
 import kotlinx.cinterop.ExperimentalForeignApi
-import platform.Foundation.NSDocumentDirectory
-import platform.Foundation.NSFileManager
-import platform.Foundation.NSSearchPathForDirectoriesInDomains
-import platform.Foundation.NSString
-import platform.Foundation.NSUTF8StringEncoding
-import platform.Foundation.NSUserDomainMask
-import platform.Foundation.create
-import platform.Foundation.stringWithContentsOfFile
-import platform.Foundation.writeToFile
+import platform.Foundation.*
 
 @OptIn(ExperimentalForeignApi::class)
 private class IosPlatformBridge : PlatformBridge {
@@ -25,11 +20,12 @@ private class IosPlatformBridge : PlatformBridge {
     override val supportsNativeFileDialogs: Boolean = false
 
     override suspend fun readStorageFile(fileName: String): Result<String?> = runCatching {
-        val path = "$storageDirPath/${sanitizeFileName(fileName)}"
+        val path = "$storageDirPath/${sanitizeStorageFileName(fileName)}"
         if (!NSFileManager.defaultManager.fileExistsAtPath(path)) return@runCatching null
         NSString.stringWithContentsOfFile(path, NSUTF8StringEncoding, null)
     }
 
+    @OptIn(BetaInteropApi::class)
     override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> = runCatching {
         val fm = NSFileManager.defaultManager
         if (!fm.fileExistsAtPath(storageDirPath)) {
@@ -40,7 +36,7 @@ private class IosPlatformBridge : PlatformBridge {
                 error = null,
             )
         }
-        val path = "$storageDirPath/${sanitizeFileName(fileName)}"
+        val path = "$storageDirPath/${sanitizeStorageFileName(fileName)}"
         val nsString = NSString.create(string = content)
         val ok = nsString.writeToFile(path, atomically = true, encoding = NSUTF8StringEncoding, error = null)
         check(ok) { "Failed to write file: $path" }
@@ -51,9 +47,10 @@ private class IosPlatformBridge : PlatformBridge {
 
     override suspend fun pickImportFile(): Result<String?> =
         Result.success(null)
-
-    private fun sanitizeFileName(name: String): String =
-        name.replace('/', '_').replace('\\', '_').replace("..", "_")
 }
 
 actual fun createDefaultPlatformBridge(): PlatformBridge = IosPlatformBridge()
+
+@OptIn(ExperimentalComposeUiApi::class)
+internal actual fun createPlainTextClipEntry(text: String): ClipEntry =
+    ClipEntry.withPlainText(text)

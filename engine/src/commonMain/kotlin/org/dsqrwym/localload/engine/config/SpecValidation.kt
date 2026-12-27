@@ -185,7 +185,7 @@ public object SpecValidator {
 
         val normalizedCustomHeaders = mutableListOf<Pair<String, String>>()
         val presentLowerNames = mutableSetOf<String>()
-        for ((rawName, rawValue) in spec.headers) {
+        for ([rawName, rawValue] in spec.headers) {
             val name = rawName.trim()
             if (name.isEmpty() || !isValidHeaderName(name)) {
                 errors.add(

@@ -23,6 +23,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 class LoadTestSessionTest {
     private val fakeCapabilities = EngineCapabilities(
@@ -122,7 +123,7 @@ class LoadTestSessionTest {
             startedAtEpochMs = 2_000L,
         )
         session.start()
-        delay(50L)
+        delay(50.milliseconds)
         session.stop()
         session.stop() // idempotent
 
@@ -142,7 +143,7 @@ class LoadTestSessionTest {
                 onWarmupFinished()
                 while (!stopSignal.isStopped) {
                     sink.onError(latencyNs = 100_000L, errorKind = RequestErrorKind.CONNECTION_REFUSED)
-                    delay(10L)
+                    delay(10.milliseconds)
                 }
             }
         }

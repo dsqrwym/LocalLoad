@@ -24,6 +24,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 class NettyLoadDriverIntegrationTest {
     private var previousLeakLevel: ResourceLeakDetector.Level = ResourceLeakDetector.Level.SIMPLE
@@ -339,7 +340,7 @@ class NettyLoadDriverIntegrationTest {
                         )
                     ).value
                     session.start()
-                    delay(40L)
+                    delay(40.milliseconds)
                     session.stop()
                     assertEquals(SessionState.Cancelled, session.awaitCompletion())
                 }
@@ -348,7 +349,7 @@ class NettyLoadDriverIntegrationTest {
             }
         }
 
-        delay(200L)
+        delay(200.milliseconds)
         val afterNettyThreads = countLiveNettyThreads()
         assertTrue(
             afterNettyThreads <= baselineNettyThreads,

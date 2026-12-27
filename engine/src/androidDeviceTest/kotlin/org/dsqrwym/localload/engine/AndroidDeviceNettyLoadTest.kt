@@ -139,7 +139,7 @@ class AndroidDeviceNettyLoadTest {
                 Triple("loopback-c32-p1", 32, 1),
                 Triple("loopback-c32-p4", 32, 4),
             )
-            for ((label, conc, pipe) in benchCases) {
+            for ([label, conc, pipe] in benchCases) {
                 val res = assertIs<SessionState.Completed>(
                     runSession(
                         LoadTestSpec(
@@ -184,7 +184,7 @@ class AndroidDeviceNettyLoadTest {
             Triple("target-c100-p1", 100, 1),
             Triple("target-c100-p10", 100, 10),
         )
-        for ((label, conc, pipe) in cases) {
+        for ([label, conc, pipe] in cases) {
             val res = assertIs<SessionState.Completed>(
                 runSession(
                     LoadTestSpec(

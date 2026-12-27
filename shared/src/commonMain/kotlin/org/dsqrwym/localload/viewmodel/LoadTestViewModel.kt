@@ -324,37 +324,37 @@ class LoadTestViewModel(
     }
 
     fun saveCurrentAsPreset() {
-        (val url, val method, val label, val headers, val bodyText, val modeOption, val concurrencyText, val maxConcurrencyText, val targetRpsText, val rampStartRpsText, val rampTargetRpsText, val rampUpSecText, val stopOption, val durationSecText, val totalRequestsText, val warmupSecText, val httpVersion, val keepAlive, val compression, val followRedirects, val allowInsecureTls, val pipeliningText, val ioThreadsText, val connectTimeoutMsText, val requestTimeoutMsText, val presetNameText) = _uiState.value.form
-        val name = presetNameText.trim().ifEmpty { label.trim().ifEmpty { url.trim().take(36) } }
+        val form = _uiState.value.form
+        val name = form.presetNameText.trim().ifEmpty { form.label.trim().ifEmpty { form.url.trim().take(36) } }
         if (name.isEmpty()) return
 
         val preset = RequestPreset(
             id = "preset-${clockEpochMs()}-${nextRowId++}",
             name = name,
-            url = url.trim(),
-            method = method,
-            headers = headers.filter { it.name.isNotBlank() }.map { (val name1 = name, val value) -> name1.trim() to value },
-            bodyText = bodyText,
-            modeOption = modeOption.name,
-            concurrency = concurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_CONCURRENCY,
-            targetRps = targetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
-            rampStartRps = rampStartRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_START_RPS,
-            rampTargetRps = rampTargetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
-            rampUpSec = rampUpSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_UP_SEC,
-            maxConcurrency = maxConcurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_MAX_CONCURRENCY,
-            stopOption = stopOption.name,
-            durationSec = durationSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_DURATION_SEC,
-            totalRequests = totalRequestsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_TOTAL_REQUESTS,
-            warmupSec = warmupSecText.toLongOrNull() ?: 0L,
-            httpVersion = httpVersion,
-            keepAlive = keepAlive,
-            compression = compression,
-            followRedirects = followRedirects,
-            allowInsecureTls = allowInsecureTls,
-            pipeliningFactor = pipeliningText.toIntOrNull() ?: 1,
-            ioThreads = ioThreadsText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_IO_THREADS,
-            connectTimeoutMs = connectTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_CONNECT_TIMEOUT_MS,
-            requestTimeoutMs = requestTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_REQUEST_TIMEOUT_MS,
+            url = form.url.trim(),
+            method = form.method,
+            headers = form.headers.filter { it.name.isNotBlank() }.map { it.name.trim() to it.value },
+            bodyText = form.bodyText,
+            modeOption = form.modeOption.name,
+            concurrency = form.concurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_CONCURRENCY,
+            targetRps = form.targetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
+            rampStartRps = form.rampStartRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_START_RPS,
+            rampTargetRps = form.rampTargetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
+            rampUpSec = form.rampUpSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_UP_SEC,
+            maxConcurrency = form.maxConcurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_MAX_CONCURRENCY,
+            stopOption = form.stopOption.name,
+            durationSec = form.durationSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_DURATION_SEC,
+            totalRequests = form.totalRequestsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_TOTAL_REQUESTS,
+            warmupSec = form.warmupSecText.toLongOrNull() ?: 0L,
+            httpVersion = form.httpVersion,
+            keepAlive = form.keepAlive,
+            compression = form.compression,
+            followRedirects = form.followRedirects,
+            allowInsecureTls = form.allowInsecureTls,
+            pipeliningFactor = form.pipeliningText.toIntOrNull() ?: 1,
+            ioThreads = form.ioThreadsText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_IO_THREADS,
+            connectTimeoutMs = form.connectTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_CONNECT_TIMEOUT_MS,
+            requestTimeoutMs = form.requestTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_REQUEST_TIMEOUT_MS,
         )
         val updated = listOf(preset) + _uiState.value.presets.filterNot { it.name == name }
         _uiState.update { it.copy(presets = updated, form = it.form.copy(presetNameText = "")) }
@@ -366,36 +366,36 @@ class LoadTestViewModel(
     }
 
     fun applyPreset(presetId: String) {
-        (val url, val method, val headers, val bodyText, val modeOption1 = modeOption, val concurrency, val targetRps, val rampStartRps, val rampTargetRps, val rampUpSec, val maxConcurrency, val stopOption1 = stopOption, val durationSec, val totalRequests, val warmupSec, val httpVersion, val keepAlive, val compression, val followRedirects, val allowInsecureTls, val pipeliningFactor, val ioThreads, val connectTimeoutMs, val requestTimeoutMs) = _uiState.value.presets.firstOrNull { it.id == presetId } ?: return
-        val modeOption = LoadModeOption.entries.firstOrNull { it.name == modeOption1 } ?: LoadModeOption.CLOSED_LOOP
-        val stopOption = StopConditionOption.entries.firstOrNull { it.name == stopOption1 } ?: StopConditionOption.DURATION
+        val preset = _uiState.value.presets.firstOrNull { it.id == presetId } ?: return
+        val modeOption = LoadModeOption.entries.firstOrNull { it.name == preset.modeOption } ?: LoadModeOption.CLOSED_LOOP
+        val stopOption = StopConditionOption.entries.firstOrNull { it.name == preset.stopOption } ?: StopConditionOption.DURATION
         _uiState.update {
             it.copy(
                 form = it.form.copy(
-                    url = url,
-                    method = method,
-                    headers = headers.map { [k, v] -> HeaderRow(id = nextRowId++, name = k, value = v) },
-                    bodyText = bodyText,
+                    url = preset.url,
+                    method = preset.method,
+                    headers = preset.headers.map { [k, v] -> HeaderRow(id = nextRowId++, name = k, value = v) },
+                    bodyText = preset.bodyText,
                     modeOption = modeOption,
-                    concurrencyText = concurrency.toString(),
-                    targetRpsText = targetRps.toString(),
-                    rampStartRpsText = rampStartRps.toString(),
-                    rampTargetRpsText = rampTargetRps.toString(),
-                    rampUpSecText = rampUpSec.toString(),
-                    maxConcurrencyText = maxConcurrency.toString(),
+                    concurrencyText = preset.concurrency.toString(),
+                    targetRpsText = preset.targetRps.toString(),
+                    rampStartRpsText = preset.rampStartRps.toString(),
+                    rampTargetRpsText = preset.rampTargetRps.toString(),
+                    rampUpSecText = preset.rampUpSec.toString(),
+                    maxConcurrencyText = preset.maxConcurrency.toString(),
                     stopOption = stopOption,
-                    durationSecText = durationSec.toString(),
-                    totalRequestsText = totalRequests.toString(),
-                    warmupSecText = warmupSec.toString(),
-                    httpVersion = httpVersion,
-                    keepAlive = keepAlive,
-                    compression = compression,
-                    followRedirects = followRedirects,
-                    allowInsecureTls = allowInsecureTls,
-                    pipeliningText = pipeliningFactor.toString(),
-                    ioThreadsText = ioThreads.toString(),
-                    connectTimeoutMsText = connectTimeoutMs.toString(),
-                    requestTimeoutMsText = requestTimeoutMs.toString(),
+                    durationSecText = preset.durationSec.toString(),
+                    totalRequestsText = preset.totalRequests.toString(),
+                    warmupSecText = preset.warmupSec.toString(),
+                    httpVersion = preset.httpVersion,
+                    keepAlive = preset.keepAlive,
+                    compression = preset.compression,
+                    followRedirects = preset.followRedirects,
+                    allowInsecureTls = preset.allowInsecureTls,
+                    pipeliningText = preset.pipeliningFactor.toString(),
+                    ioThreadsText = preset.ioThreads.toString(),
+                    connectTimeoutMsText = preset.connectTimeoutMs.toString(),
+                    requestTimeoutMsText = preset.requestTimeoutMs.toString(),
                     fieldErrors = emptyMap(),
                 )
             )

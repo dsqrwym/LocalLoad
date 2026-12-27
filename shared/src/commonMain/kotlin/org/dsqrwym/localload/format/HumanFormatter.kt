@@ -191,7 +191,7 @@ object HumanFormatter {
         if (report.statusCounts.isNotEmpty()) {
             appendLine()
             appendLine("Status Codes:")
-            for ((code, count) in report.statusCounts.entries.sortedBy { it.key }) {
+            for ([code, count] in report.statusCounts.entries.sortedBy { it.key }) {
                 appendLine("  $code : $count")
             }
         }
@@ -199,7 +199,7 @@ object HumanFormatter {
         if (report.errorCounts.isNotEmpty()) {
             appendLine()
             appendLine("Errors:")
-            for ((kind, count) in report.errorCounts.entries.sortedBy { it.key.name }) {
+            for ([kind, count] in report.errorCounts.entries.sortedBy { it.key.name }) {
                 appendLine("  ${kind.name} : $count")
             }
         }

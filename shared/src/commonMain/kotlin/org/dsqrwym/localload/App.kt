@@ -20,7 +20,6 @@ import io.github.composefluent.component.InfoBarDefaults
 import io.github.composefluent.component.InfoBarSeverity
 import io.github.composefluent.component.Text
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import org.dsqrwym.localload.di.AppContainer
 import org.dsqrwym.localload.platform.ProvideAppLocale
@@ -46,9 +45,7 @@ fun App(container: AppContainer) {
                 runCatching {
                     clipboard.setClipEntry(createPlainTextClipEntry(text))
                 }.onFailure {
-                    if (it is CancellationException) {
-                        ensureActive()
-                    }
+                    if (it is CancellationException) throw it
                 }.onSuccess {
                     vm.notifyCopied()
                 }

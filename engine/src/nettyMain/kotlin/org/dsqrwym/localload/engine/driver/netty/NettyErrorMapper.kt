@@ -1,7 +1,6 @@
 package org.dsqrwym.localload.engine.driver.netty
 
 import io.netty.channel.ConnectTimeoutException
-import io.netty.handler.codec.CorruptedFrameException
 import io.netty.handler.codec.DecoderException
 import io.netty.handler.timeout.ReadTimeoutException
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
@@ -31,7 +30,7 @@ internal fun mapNettyError(cause: Throwable): RequestErrorKind {
             is ConnectException -> return RequestErrorKind.CONNECTION_REFUSED
             is SSLException -> return RequestErrorKind.TLS_ERROR
             is UnknownHostException, is UnresolvedAddressException -> return RequestErrorKind.DNS_ERROR
-            is DecoderException, is CorruptedFrameException -> return RequestErrorKind.PROTOCOL_ERROR
+            is DecoderException -> return RequestErrorKind.PROTOCOL_ERROR
             is ClosedChannelException -> return RequestErrorKind.CONNECTION_RESET
             is IOException -> {
                 val message = current.message?.lowercase()

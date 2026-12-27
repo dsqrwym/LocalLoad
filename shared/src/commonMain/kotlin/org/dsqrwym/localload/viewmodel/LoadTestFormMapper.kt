@@ -130,12 +130,9 @@ internal object LoadTestFormMapper {
             effectiveHttpVersion == HttpVersion.HTTP_2 ||
                 (effectiveHttpVersion == HttpVersion.AUTO && isHttpsUrl)
         )
-        val effectiveKeepAlive = if (effectiveHttpVersion == HttpVersion.HTTP_2 || !capabilities.supportsKeepAlive) {
-            true
-        } else {
-            form.keepAlive
-        }
-        val effectiveFollowRedirects = if (usesHttp2OrAlpnPath) false else form.followRedirects
+        val effectiveKeepAlive =
+            effectiveHttpVersion == HttpVersion.HTTP_2 || !capabilities.supportsKeepAlive || form.keepAlive
+        val effectiveFollowRedirects = !usesHttp2OrAlpnPath && form.followRedirects
         val supportsPipeliningInContext = capabilities.supportsPipelining && when (effectiveHttpVersion) {
             HttpVersion.HTTP_2 -> true
             HttpVersion.AUTO -> isHttpsUrl || (form.modeOption == LoadModeOption.CLOSED_LOOP && effectiveKeepAlive)
@@ -195,9 +192,9 @@ internal object LoadTestFormMapper {
                 connectTimeoutMs = connectTimeoutMs,
                 requestTimeoutMs = requestTimeoutMs,
                 keepAlive = effectiveKeepAlive,
-                compression = if (capabilities.supportsCompressionControl) form.compression else false,
+                compression = capabilities.supportsCompressionControl && form.compression,
                 followRedirects = effectiveFollowRedirects,
-                allowInsecureTls = if (capabilities.supportsInsecureTls) form.allowInsecureTls else false,
+                allowInsecureTls = capabilities.supportsInsecureTls && form.allowInsecureTls,
                 pipeliningFactor = pipelining,
                 ioThreads = ioThreads,
             ),

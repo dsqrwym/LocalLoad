@@ -92,7 +92,7 @@ public data class LoadTestSpec(
         result = 31 * result + sampleIntervalMs.hashCode()
         result = 31 * result + http.hashCode()
         result = 31 * result + thresholds.hashCode()
-        result = 31 * result + (label?.hashCode() ?: 0)
+        result = 31 * result + label.hashCode()
         return result
     }
 }

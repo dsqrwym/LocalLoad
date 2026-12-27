@@ -626,12 +626,8 @@ internal fun ConfigColumn(
             val usesHttp2OrAlpnPath = capabilities.supportsHttpVersionSelection && (
                 isHttp2Selected || (effectiveHttpVersion == HttpVersion.AUTO && isHttpsUrl)
             )
-            val effectiveKeepAlive = if (isHttp2Selected || !capabilities.supportsKeepAlive) {
-                true
-            } else {
-                form.keepAlive
-            }
-            val effectiveFollowRedirects = if (usesHttp2OrAlpnPath) false else form.followRedirects
+            val effectiveKeepAlive = isHttp2Selected || !capabilities.supportsKeepAlive || form.keepAlive
+            val effectiveFollowRedirects = !usesHttp2OrAlpnPath && form.followRedirects
             val isClosedLoopKeepAlive = form.modeOption == LoadModeOption.CLOSED_LOOP && effectiveKeepAlive
             val supportsIoThreads = capabilities.supportsExactConcurrency && capabilities.supportsPipelining
 

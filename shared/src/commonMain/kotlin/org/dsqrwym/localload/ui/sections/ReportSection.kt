@@ -402,7 +402,7 @@ fun ReportSection(
                             color = FluentTheme.colors.text.text.secondary,
                         )
                     } else {
-                        for ((code, count) in report.statusCounts.entries.sortedBy { it.key }) {
+                        for ([code, count] in report.statusCounts.entries.sortedBy { it.key }) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(code.toString(), style = FluentTheme.typography.bodyStrong)
                                 Text(HumanFormatter.formatCount(count), style = FluentTheme.typography.body)
@@ -429,7 +429,7 @@ fun ReportSection(
                             Text(stringResource(Res.string.col_stat), style = FluentTheme.typography.caption)
                             Text(stringResource(Res.string.col_count), style = FluentTheme.typography.caption)
                         }
-                        for ((kind, count) in report.errorCounts.entries.sortedBy { it.key.name }) {
+                        for ([kind, count] in report.errorCounts.entries.sortedBy { it.key.name }) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
                                 Text(kind.name, style = FluentTheme.typography.bodyStrong, color = FluentTheme.colors.system.critical)
                                 Text(HumanFormatter.formatCount(count), style = FluentTheme.typography.body)

@@ -7,6 +7,7 @@ import io.netty.channel.ChannelOption
 import io.netty.channel.EventLoop
 import io.netty.util.ReferenceCountUtil
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
@@ -229,7 +230,7 @@ internal class NettyLoadDriver(
                     pacerThread?.let { LockSupport.unpark(it) }
                 }
                 try {
-                    select<Unit> {
+                    select {
                         allSlotsDone.onAwait { }
                         stopAwaitJob.onJoin { }
                     }
@@ -238,7 +239,7 @@ internal class NettyLoadDriver(
                 }
             }
         } finally {
-            withContext(NonCancellable) {
+            withContext(NonCancellable + Dispatchers.IO) {
                 stopSignal.requestStop()
                 warmupFuture?.cancel(false)
                 pacerThread?.let {

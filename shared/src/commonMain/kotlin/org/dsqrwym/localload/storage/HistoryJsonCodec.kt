@@ -155,9 +155,9 @@ object HistoryJsonCodec {
         )
 
     fun decodeSettings(raw: String): Result<AppSettings> = runCatching {
-        (val themeMode, val language1 = language) = json.decodeFromString<SettingsFileDto>(raw)
-        val theme = AppThemeMode.entries.firstOrNull { it.name == themeMode } ?: AppThemeMode.SYSTEM
-        val language = AppLanguage.entries.firstOrNull { it.name == language1 } ?: AppLanguage.SYSTEM
+        val dto = json.decodeFromString<SettingsFileDto>(raw)
+        val theme = AppThemeMode.entries.firstOrNull { it.name == dto.themeMode } ?: AppThemeMode.SYSTEM
+        val language = AppLanguage.entries.firstOrNull { it.name == dto.language } ?: AppLanguage.SYSTEM
         AppSettings(themeMode = theme, language = language)
     }
 
@@ -209,10 +209,10 @@ object HistoryJsonCodec {
         val savedAt: Long
         val configSummary: String?
         if (entryDto != null) {
-            (val savedAtEpochMs, val configSummary1 = configSummary, val report) = json.decodeFromJsonElement<HistoryEntryDto>(obj)
-            reportDto = report
-            savedAt = savedAtEpochMs ?: reportDto.startedAtEpochMs
-            configSummary = configSummary1
+            val wrapped = json.decodeFromJsonElement<HistoryEntryDto>(obj)
+            reportDto = wrapped.report
+            savedAt = wrapped.savedAtEpochMs ?: reportDto.startedAtEpochMs
+            configSummary = wrapped.configSummary
         } else {
             reportDto = json.decodeFromJsonElement<LoadTestReportDto>(obj)
             savedAt = reportDto.startedAtEpochMs
@@ -279,45 +279,45 @@ object HistoryJsonCodec {
     }
 
     private fun toEntryDto(entry: HistoryEntry): HistoryEntryDto {
-        (val id, val label, val startedAtEpochMs, val elapsedMs, val url, val method, val httpVersionUsed, val engineName, val coCorrected, val totalRequests, val successCount, val errorCount, val successRate, val errorRate, val totalWireBytesRead, val totalBodyBytesRead, val latency, val rps, val wireBytesPerSec, val bodyBytesPerSec, val statusCounts, val errorCounts, val histogramV2Base64) = entry.report
+        val r = entry.report
         return HistoryEntryDto(
             savedAtEpochMs = entry.savedAtEpochMs,
             configSummary = entry.configSummary,
             report = LoadTestReportDto(
-                id = id,
-                label = label,
-                startedAtEpochMs = startedAtEpochMs,
-                elapsedMs = elapsedMs,
-                url = url,
-                method = method.name,
-                httpVersionUsed = httpVersionUsed.name,
-                engineName = engineName,
-                coCorrected = coCorrected,
-                totalRequests = totalRequests,
-                successCount = successCount,
-                errorCount = errorCount,
-                successRate = successRate,
-                errorRate = errorRate,
-                totalWireBytesRead = totalWireBytesRead,
-                totalBodyBytesRead = totalBodyBytesRead,
+                id = r.id,
+                label = r.label,
+                startedAtEpochMs = r.startedAtEpochMs,
+                elapsedMs = r.elapsedMs,
+                url = r.url,
+                method = r.method.name,
+                httpVersionUsed = r.httpVersionUsed.name,
+                engineName = r.engineName,
+                coCorrected = r.coCorrected,
+                totalRequests = r.totalRequests,
+                successCount = r.successCount,
+                errorCount = r.errorCount,
+                successRate = r.successRate,
+                errorRate = r.errorRate,
+                totalWireBytesRead = r.totalWireBytesRead,
+                totalBodyBytesRead = r.totalBodyBytesRead,
                 latency = LatencyDto(
-                    minNs = latency.minNs,
-                    maxNs = latency.maxNs,
-                    avgNs = latency.avgNs,
-                    stdevNs = latency.stdevNs,
-                    p50Ns = latency.p50Ns,
-                    p75Ns = latency.p75Ns,
-                    p90Ns = latency.p90Ns,
-                    p95Ns = latency.p95Ns,
-                    p99Ns = latency.p99Ns,
-                    p999Ns = latency.p999Ns,
+                    minNs = r.latency.minNs,
+                    maxNs = r.latency.maxNs,
+                    avgNs = r.latency.avgNs,
+                    stdevNs = r.latency.stdevNs,
+                    p50Ns = r.latency.p50Ns,
+                    p75Ns = r.latency.p75Ns,
+                    p90Ns = r.latency.p90Ns,
+                    p95Ns = r.latency.p95Ns,
+                    p99Ns = r.latency.p99Ns,
+                    p999Ns = r.latency.p999Ns,
                 ),
-                rps = toDistributionDto(rps),
-                wireBytesPerSec = wireBytesPerSec?.let(::toDistributionDto),
-                bodyBytesPerSec = toDistributionDto(bodyBytesPerSec),
-                statusCounts = statusCounts.entries.associate { [k, v] -> k.toString() to v },
-                errorCounts = errorCounts.entries.associate { [k, v] -> k.name to v },
-                histogramV2Base64 = histogramV2Base64,
+                rps = toDistributionDto(r.rps),
+                wireBytesPerSec = r.wireBytesPerSec?.let(::toDistributionDto),
+                bodyBytesPerSec = toDistributionDto(r.bodyBytesPerSec),
+                statusCounts = r.statusCounts.entries.associate { [k, v] -> k.toString() to v },
+                errorCounts = r.errorCounts.entries.associate { [k, v] -> k.name to v },
+                histogramV2Base64 = r.histogramV2Base64,
             ),
         )
     }
@@ -378,7 +378,7 @@ object HistoryJsonCodec {
         name = dto.name,
         url = dto.url,
         method = HttpMethod.entries.firstOrNull { it.name == dto.method } ?: HttpMethod.GET,
-        headers = dto.headers.map { (val name, val value) -> name to value },
+        headers = dto.headers.map { it.name to it.value },
         bodyText = dto.bodyText,
         modeOption = dto.modeOption,
         concurrency = dto.concurrency,

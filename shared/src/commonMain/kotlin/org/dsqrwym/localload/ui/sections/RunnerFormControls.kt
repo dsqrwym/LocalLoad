@@ -67,9 +67,9 @@ internal fun ClampedNumberField(
 internal fun KpiTile(
     label: String,
     value: String,
+    modifier: Modifier = Modifier,
     subtitle: String? = null,
     tooltip: String? = null,
-    modifier: Modifier = Modifier,
 ) {
     Card(modifier = modifier) {
         Column(
@@ -120,7 +120,7 @@ internal fun CapabilitySwitcher(
             horizontalArrangement = Arrangement.spacedBy(6.dp),
         ) {
             Switcher(
-                checked = if (supported) checked else false,
+                checked = supported && checked,
                 onCheckStateChange = onChange,
                 text = text,
                 enabled = enabled && supported,

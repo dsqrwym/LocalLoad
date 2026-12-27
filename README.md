@@ -54,7 +54,7 @@ LocalLoad/
 │       ├── iosMain/      # Darwin NSURLSession driver
 │       └── webMain/      # Browser fetch driver via kotlinx-browser
 ├── shared/        # Compose Multiplatform + Compose Fluent UI, KoalaPlot charts, ViewModel, JSON storage, i18n
-├── desktopApp/    # Desktop JVM entry point (Compose Desktop, JDK 21)
+├── desktopApp/    # Desktop JVM entry point (Compose Desktop, bundled JDK 25 LTS + AOT + ZGC)
 ├── androidApp/    # Android entry point
 ├── iosApp/        # iOS Swift shell wrapping shared Compose UI
 └── webApp/        # Web (WasmJS & JS) entry point
@@ -64,7 +64,7 @@ LocalLoad/
 
 ## Prerequisites
 
-- **JDK 21** (required for JVM and Android compilation)
+- **JDK 25 LTS** (for Desktop release packaging with Project Leyden `AotMode.AotPrebuild` and Generational ZGC; `:engine`, `:shared`, and `:androidApp` continue targeting `JVM_21` bytecode so Android D8/R8, iOS, and Web remain unaffected)
 - **Gradle Wrapper** included (`./gradlew` / `gradlew.bat`)
 - Optional: Xcode on macOS for `:iosApp`, Android SDK/Emulator for `:androidApp`, Chrome for Web browser tests
 
@@ -77,6 +77,9 @@ LocalLoad/
 - **Desktop**:
   - Standard run: `./gradlew :desktopApp:run`
   - Hot reload: `./gradlew :desktopApp:hotRun --auto`
+  - Release distributable (JDK 25 LTS + AOT cache `app.aot` + tuned Generational ZGC): `./gradlew :desktopApp:createReleaseDistributable`
+  - Release installer for current OS: `./gradlew :desktopApp:packageReleaseDistributionForCurrentOS`
+  - Optional JDK override: add `-Plocalload.desktopJavaHome=/path/to/jdk-25`
 - **Android**:
   - Build debug APK: `./gradlew :androidApp:assembleDebug`
 - **Web**:

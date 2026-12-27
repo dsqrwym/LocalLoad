@@ -19,6 +19,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
+import kotlin.time.Duration.Companion.milliseconds
 
 class CoroutineLoadRunnerTest {
     private fun validated(spec: LoadTestSpec): ValidatedLoadTestSpec =
@@ -70,7 +71,7 @@ class CoroutineLoadRunnerTest {
             onWarmupFinished = { metrics.markWarmupFinished() },
             stopSignal = stopSignal,
         ) {
-            delay(25L)
+            delay(25.milliseconds)
             SingleRequestOutcome(statusCode = 200, bodyBytesRead = 10L)
         }
 

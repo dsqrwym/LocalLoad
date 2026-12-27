@@ -48,6 +48,7 @@ import platform.Foundation.NSURLSessionTaskTransactionMetrics
 import platform.Foundation.credentialForTrust
 import platform.Foundation.dataTaskWithRequest
 import platform.Foundation.dataWithBytes
+import platform.Foundation.serverTrust
 import platform.Foundation.setHTTPBody
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue

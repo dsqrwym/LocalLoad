@@ -28,6 +28,7 @@ import org.dsqrwym.localload.engine.config.StopCondition
 import org.dsqrwym.localload.engine.config.ValidationResult
 import org.dsqrwym.localload.engine.session.LoadTestSession
 import org.dsqrwym.localload.engine.session.SessionState
+import platform.darwin.inet_addr
 import platform.posix.AF_INET
 import platform.posix.SHUT_RDWR
 import platform.posix.SOCK_STREAM
@@ -37,7 +38,6 @@ import platform.posix.accept
 import platform.posix.bind
 import platform.posix.close
 import platform.posix.getsockname
-import platform.posix.inet_addr
 import platform.posix.listen
 import platform.posix.recv
 import platform.posix.send

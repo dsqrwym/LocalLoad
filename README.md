@@ -111,3 +111,10 @@ LocalLoad/
 2. **Lock-Free Hot Path** — per-connection EventLoop affinity, pre-encoded request `ByteBuf` templates, zero-copy response body discard, fixed-size atomic status/error arrays, and `HdrHistogram` double-buffered recording.
 3. **Honest Platform Capabilities** — unsupported platform features are explicitly disabled via `EngineCapabilities` and explained in the UI rather than silently ignored or faked.
 4. **Raw Numerics in Core, Formatting at the Boundary** — `:engine` deals exclusively in raw units (`latencyNs`, `durationMs`, `bytesRead`, `targetRps`); human-readable formatting and localization live in `:shared`.
+
+---
+
+## License
+
+- Source code is licensed under the [MIT License](LICENSE).
+- Bundles **JetBrains Mono Regular** (`jetbrains_mono_regular.ttf`), licensed under the **SIL Open Font License 1.1**, for consistent cross-platform monospace report rendering (including Web WasmJS / JS).

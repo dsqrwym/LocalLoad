@@ -56,8 +56,25 @@ compose.desktop {
         nativeDistributions {
             targetFormats(TargetFormat.Dmg, TargetFormat.Msi, TargetFormat.Deb)
             modules("jdk.unsupported", "java.naming", "java.instrument")
-            packageName = "org.dsqrwym.localload"
+            packageName = "LocalLoad"
             packageVersion = "1.0.0"
+            description = "Local HTTP load testing tool"
+            vendor = "dsqrwym"
+
+            windows {
+                menu = true
+                shortcut = true
+                menuGroup = "LocalLoad"
+                upgradeUuid = "9a6c3e2d-4f1b-4c89-9b5e-7d2e8f1a6c34"
+            }
+
+            macOS {
+                bundleID = "org.dsqrwym.localload"
+            }
+
+            linux {
+                packageName = "localload"
+            }
         }
     }
 }

@@ -1,7 +1,6 @@
 package org.dsqrwym.localload
 
 import androidx.compose.animation.*
-import androidx.compose.foundation.background
 import androidx.compose.foundation.hoverable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsHoveredAsState
@@ -9,6 +8,7 @@ import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.platform.LocalClipboard
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
@@ -198,28 +198,29 @@ fun App(container: AppContainer) {
                                 BannerSeverity.ERROR -> InfoBarSeverity.Critical
                             }
                             val toastShape = FluentTheme.shapes.control
-                            Box(
+                            val toastBackdrop = FluentTheme.colors.background.solid.secondary
+                            val defaultToastColors = InfoBarDefaults.colors(severity)
+                            val opaqueToastColors = remember(defaultToastColors, toastBackdrop) {
+                                defaultToastColors.copy(
+                                    backgroundColor = defaultToastColors.backgroundColor.compositeOver(toastBackdrop),
+                                )
+                            }
+                            InfoBar(
+                                title = { Text(bannerText(banner)) },
+                                message = {},
+                                severity = severity,
+                                colors = opaqueToastColors,
+                                closeAction = {
+                                    InfoBarDefaults.CloseActionButton(onClick = vm::dismissBanner)
+                                },
                                 modifier = Modifier
-                                    .widthIn(min = 260.dp, max = 440.dp)
+                                    .widthIn(min = 240.dp, max = 440.dp)
                                     .hoverable(toastInteraction)
                                     .elevation(
                                         elevation = ElevationDefaults.tooltip,
                                         shape = toastShape,
-                                    )
-                                    .background(
-                                        color = FluentTheme.colors.background.solid.secondary,
-                                        shape = toastShape,
                                     ),
-                            ) {
-                                InfoBar(
-                                    title = { Text(bannerText(banner)) },
-                                    message = {},
-                                    severity = severity,
-                                    closeAction = {
-                                        InfoBarDefaults.CloseActionButton(onClick = vm::dismissBanner)
-                                    },
-                                )
-                            }
+                            )
                         }
                     }
 

@@ -1,0 +1,181 @@
+package org.dsqrwym.localload
+
+import kotlinx.coroutines.test.runTest
+import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
+import org.dsqrwym.localload.engine.config.HttpMethod
+import org.dsqrwym.localload.engine.config.HttpVersion
+import org.dsqrwym.localload.engine.metrics.DistributionStats
+import org.dsqrwym.localload.engine.metrics.LatencyStats
+import org.dsqrwym.localload.engine.metrics.LoadTestReport
+import org.dsqrwym.localload.format.HumanFormatter
+import org.dsqrwym.localload.platform.PlatformBridge
+import org.dsqrwym.localload.storage.AppLanguage
+import org.dsqrwym.localload.storage.AppSettings
+import org.dsqrwym.localload.storage.AppThemeMode
+import org.dsqrwym.localload.storage.HistoryJsonCodec
+import org.dsqrwym.localload.storage.HistoryStore
+import org.dsqrwym.localload.storage.RequestPreset
+import org.dsqrwym.localload.storage.SettingsStore
+import org.dsqrwym.localload.viewmodel.LoadTestViewModel
+import org.dsqrwym.localload.viewmodel.supportsRequestBody
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+
+private class InMemoryPlatformBridge : PlatformBridge {
+    private val store = mutableMapOf<String, String>()
+    override val supportsNativeFileDialogs: Boolean = false
+    override suspend fun readStorageFile(fileName: String): Result<String?> = Result.success(store[fileName])
+    override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> {
+        store[fileName] = content
+        return Result.success(Unit)
+    }
+    override suspend fun saveExportFile(suggestedFileName: String, content: String): Result<String?> = Result.success(null)
+    override suspend fun pickImportFile(): Result<String?> = Result.success(null)
+}
+
+class JsonCodecAndHistoryStoreTest {
+    @Test
+    fun historyJsonCodecRoundTripsSettingsAndRejectsMalformedJson() {
+        val encoded = HistoryJsonCodec.encodeSettings(AppSettings(AppThemeMode.DARK, AppLanguage.ZH))
+        assertEquals(AppSettings(AppThemeMode.DARK, AppLanguage.ZH), HistoryJsonCodec.decodeSettings(encoded).getOrThrow())
+
+        val fallback = HistoryJsonCodec.decodeSettings("""{"themeMode":"UNKNOWN","language":"FR"}""").getOrThrow()
+        assertEquals(AppSettings(AppThemeMode.SYSTEM, AppLanguage.SYSTEM), fallback)
+
+        val coercedSettings = HistoryJsonCodec.decodeSettings("""{"themeMode":null,"language":null}""").getOrThrow()
+        assertEquals(AppSettings(AppThemeMode.SYSTEM, AppLanguage.SYSTEM), coercedSettings)
+
+        val coercedPresets = HistoryJsonCodec.decodePresets(
+            """{"presets":[{"id":"p-null","name":"NullTest","url":"http://127.0.0.1/","concurrency":null,"headers":[{"name":"X-A","value":null}]}]}"""
+        ).getOrThrow()
+        assertEquals(1, coercedPresets.size)
+        assertEquals(32, coercedPresets.single().concurrency)
+        assertEquals(0, coercedPresets.single().ioThreads)
+        assertEquals(listOf("X-A" to ""), coercedPresets.single().headers)
+
+        assertTrue(HistoryJsonCodec.decodeSettings("{broken json").isFailure)
+        assertTrue(HistoryJsonCodec.decodeSettings("""{"themeMode":"DARK"} trailing""").isFailure)
+    }
+
+    @Test
+    fun historyJsonCodecRoundTripsPresetsWithEscapedCharacters() {
+        val preset = RequestPreset(
+            id = "p-1",
+            name = "Quoted \"line1\"\n\t\u00e9",
+            url = "http://127.0.0.1:8080/api",
+            method = HttpMethod.POST,
+            headers = listOf("X-Note" to "hello\n\"world\"\\tab\t\u00e9"),
+            bodyText = "{\n  \"msg\": \"caf\u00e9\"\n}",
+            modeOption = "CLOSED_LOOP",
+            concurrency = 16,
+            targetRps = 200.0,
+            rampStartRps = 20.0,
+            rampTargetRps = 300.0,
+            rampUpSec = 15L,
+            maxConcurrency = 64,
+            stopOption = "DURATION",
+            durationSec = 10L,
+            totalRequests = 1_000L,
+            warmupSec = 1L,
+            httpVersion = HttpVersion.HTTP_2,
+            keepAlive = true,
+            compression = true,
+            followRedirects = false,
+            allowInsecureTls = false,
+            pipeliningFactor = 1,
+            ioThreads = 6,
+            connectTimeoutMs = 3_000L,
+            requestTimeoutMs = 10_000L,
+        )
+        val encoded = HistoryJsonCodec.encodePresets(listOf(preset))
+        val decoded = HistoryJsonCodec.decodePresets(encoded).getOrThrow()
+        assertEquals(listOf(preset), decoded)
+    }
+
+    @Test
+    fun settingsStorePersistsThemeAndLanguage() = runTest {
+        val bridge = InMemoryPlatformBridge()
+        val settingsStore = SettingsStore(bridge)
+        assertEquals(AppSettings(AppThemeMode.SYSTEM, AppLanguage.SYSTEM), settingsStore.loadSettings().getOrThrow())
+
+        val updated = AppSettings(themeMode = AppThemeMode.DARK, language = AppLanguage.ES)
+        settingsStore.saveSettings(updated).getOrThrow()
+        assertEquals(updated, settingsStore.loadSettings().getOrThrow())
+    }
+
+    @Test
+    fun historyImportRejectsCorruptHistogramPayload() = runTest {
+        val bridge = InMemoryPlatformBridge()
+        val historyStore = HistoryStore(bridge) { 1_000L }
+        val corruptReport = LoadTestReport(
+            id = "bad-1",
+            label = "corrupt",
+            startedAtEpochMs = 1_000L,
+            elapsedMs = 1_000L,
+            url = "http://127.0.0.1:8080/",
+            method = HttpMethod.GET,
+            httpVersionUsed = HttpVersion.HTTP_1_1,
+            engineName = "Test",
+            coCorrected = false,
+            totalRequests = 10L,
+            successCount = 10L,
+            errorCount = 0L,
+            successRate = 1.0,
+            errorRate = 0.0,
+            totalWireBytesRead = null,
+            totalBodyBytesRead = 100L,
+            latency = LatencyStats(1L, 10L, 5.0, 1.0, 5L, 6L, 7L, 8L, 9L, 10L),
+            rps = DistributionStats(10L, 10L, 10.0, 0.0, 10L, 10L, 10L, 10L),
+            wireBytesPerSec = null,
+            bodyBytesPerSec = DistributionStats(100L, 100L, 100.0, 0.0, 100L, 100L, 100L, 100L),
+            statusCounts = mapOf(200 to 10L),
+            errorCounts = mapOf(RequestErrorKind.OTHER to 0L),
+            histogramV2Base64 = "NOT_A_VALID_HDR_HISTOGRAM!!!",
+        )
+        val raw = HistoryJsonCodec.encodeSingleReport(corruptReport, savedAtEpochMs = 1_000L)
+        assertTrue(historyStore.importJson(emptyList(), raw).isFailure)
+    }
+
+    @Test
+    fun humanFormatterHandlesUnitsNullWireAndDeltas() {
+        assertEquals("500.00 µs", HumanFormatter.formatLatencyNs(500_000.0))
+        assertEquals("12.35 ms", HumanFormatter.formatLatencyNs(12_345_678.0))
+        assertEquals("2.50 s", HumanFormatter.formatLatencyNs(2_500_000_000.0))
+        assertEquals("—", HumanFormatter.formatBytesPerSec(null))
+        assertEquals("1.50 KB/s", HumanFormatter.formatBytesPerSec(1_536.0))
+        assertEquals("12,345", HumanFormatter.formatRps(12_345.2))
+        assertEquals("42.5", HumanFormatter.formatRps(42.5))
+        assertEquals("+12.3%", HumanFormatter.formatDeltaPercent(12.34))
+        assertEquals("-4.5%", HumanFormatter.formatDeltaPercent(-4.5))
+        assertEquals("N/A", HumanFormatter.formatDeltaPercent(null))
+        assertNull(HumanFormatter.formatBytes(null).takeUnless { it == "—" })
+        assertTrue(Regex("""\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}""").matches(HumanFormatter.formatTimestamp(1_700_000_000_000L)))
+    }
+
+    @Test
+    fun numericSanitizersClampAndFilterInvalidInput() {
+        assertEquals("1", LoadTestViewModel.sanitizeIntInput("0", 1, 100_000))
+        assertEquals("100000", LoadTestViewModel.sanitizeIntInput("999999", 1, 100_000))
+        assertEquals("42", LoadTestViewModel.sanitizeIntInput("a4b2c", 1, 100_000))
+        assertEquals("", LoadTestViewModel.sanitizeIntInput("abc", 1, 100_000))
+        assertEquals("64", LoadTestViewModel.sanitizeIntInput("999", 1, 64))
+        assertEquals("86400", LoadTestViewModel.sanitizeLongInput("99999999999999999999999", 1L, 86_400L))
+        assertEquals("100", LoadTestViewModel.sanitizeDecimalInput("150", 0.0, 100.0))
+        assertEquals("12.34", LoadTestViewModel.sanitizeDecimalInput("12.3.4", 0.0, 100.0))
+        assertEquals("0.", LoadTestViewModel.sanitizeDecimalInput("0.", 0.1, 10_000_000.0))
+    }
+
+    @Test
+    fun httpMethodBodySupportMatchesSpec() {
+        assertFalse(HttpMethod.GET.supportsRequestBody())
+        assertFalse(HttpMethod.HEAD.supportsRequestBody())
+        assertFalse(HttpMethod.OPTIONS.supportsRequestBody())
+        assertTrue(HttpMethod.POST.supportsRequestBody())
+        assertTrue(HttpMethod.PUT.supportsRequestBody())
+        assertTrue(HttpMethod.PATCH.supportsRequestBody())
+        assertTrue(HttpMethod.DELETE.supportsRequestBody())
+    }
+}

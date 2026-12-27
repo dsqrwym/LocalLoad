@@ -1,325 +1,120 @@
 # LocalLoad
 
-This is a Kotlin Multiplatform project targeting Android, iOS, Web, Desktop (JVM).
+A cross-platform local HTTP load-testing tool built with **Kotlin Multiplatform** and **Compose Multiplatform** (pure **Compose Fluent UI**).
 
-* [/iosApp](./iosApp/iosApp) contains an iOS application. Even if you’re sharing your UI with Compose Multiplatform,
-  you need this entry point for your iOS app. This is also where you should add SwiftUI code for your project.
+LocalLoad gives you an `autocannon` / `oha`-style workflow with a desktop-first Fluent interface: fast local benchmarking, real-time throughput and latency charts, exact `HdrHistogram` percentile distributions, local history persistence, and side-by-side **Baseline vs Current** regression diffs.
 
-* [/shared](./shared/src) is for code that will be shared across your Compose Multiplatform applications.
-  It contains several subfolders:
-  - [commonMain](./shared/src/commonMain/kotlin) is for code that’s common for all targets.
-  - Other folders are for Kotlin code that will be compiled for only the platform indicated in the folder name.
-    For example, if you want to use Apple’s CoreCrypto for the iOS part of your Kotlin app,
-    the [iosMain](./shared/src/iosMain/kotlin) folder would be the right place for such calls.
-    Similarly, if you want to edit the Desktop (JVM) specific part, the [jvmMain](./shared/src/jvmMain/kotlin)
-    folder is the appropriate location.
+---
 
-### Running the apps
+## Platform Support & Engine Matrix
 
-Use the run configurations provided by the run widget in your IDE's toolbar. You can also use these commands and options:
+**Desktop (Windows / macOS / Linux)** is the primary target. Other platforms share the same Kotlin Multiplatform architecture and declare exact capabilities transparently through `EngineCapabilities`.
 
-- Android app: `./gradlew :androidApp:assembleDebug`
-- Desktop app:
-  - Hot reload: `./gradlew :desktopApp:hotRun --auto`
+| Platform | Engine | Key Capabilities & Honest Boundaries |
+|---|---|---|
+| **Desktop (JVM)** | **Netty 4** (`Epoll` / `KQueue` / `NIO` auto-select) | Full control: exact concurrency, HTTP/1.1 & HTTP/2 (ALPN & h2c), optional pipelining / max streams, configurable `ioThreads`, Keep-Alive, compression, redirects (HTTP/1.1), insecure TLS toggle, Wire + Body byte counts |
+| **Android** | **Netty 4** (`NioEventLoopGroup` + system SSL) | Shares `nettyMain` with Desktop; same capability matrix over NIO transport |
+| **iOS** | **Darwin `NSURLSession`** | Keep-Alive, compression control, Wire + Body byte counts via `NSURLSessionTaskMetrics`; HTTP version is managed by the OS |
+| **Web (WasmJS / JS)** | **Browser native `fetch`** (`kotlinx-browser`) | Streams and discards response bodies for Body byte counts; clearly surfaces browser CORS, per-origin connection limits, forbidden headers, and missing raw Wire byte counts |
+
+---
+
+## Features
+
+- **Load Modes**:
+  - **Closed-Loop** — fixed concurrent workers continuously issuing requests (like `autocannon -c N -p P`).
+  - **Open-Loop** — **Constant**, **Ramp**, and **Step** RPS schedules using monotonic nanosecond pacing and **Coordinated Omission** correction (`recordValueWithExpectedInterval`).
+- **Protocols & Options**:
+  - HTTP/1.1 (with optional pipelining in Closed-Loop + Keep-Alive), HTTP/2 (multiplexed concurrent streams over ALPN or h2c), and Auto (ALPN on HTTPS, HTTP/1.1 on plain HTTP).
+  - Context-aware UI: hides inapplicable options (e.g. request body on `GET`/`HEAD`/`OPTIONS`, Keep-Alive on HTTP/2, insecure TLS on plain `http://` without redirects) and explains unsupported combinations.
+  - Configurable Netty EventLoop `ioThreads` (`0` = auto) for hyper-threaded hosts or co-located servers.
+  - Warmup duration, stop by duration or total requests, custom headers/body, connect/request timeouts, auto-stop on error rate threshold.
+- **Metrics & Reporting**:
+  - **TTLB** latency measured with monotonic clocks and lock-free `HdrHistogram-Kotlin` double-buffered `Recorder`.
+  - Dual byte accounting: **Wire Bytes** (raw headers + payload, matching `autocannon`) and **Body Bytes** (decoded payload).
+  - Transport and timeout failures count strictly toward error totals and error categories (`RequestErrorKind`), never polluting HTTP latency histograms or `Req/Sec`.
+  - Immediate `autocannon`-style Unicode result table on completion, plus interactive **KoalaPlot** live throughput/latency curves and percentile charts.
+  - Export **`.hgrm`**, **CSV**, and **JSON** (with compressed HdrHistogram V2 Base64 payloads) and import JSON reports for sharing.
+- **History, Presets & Compare**:
+  - Automatic local persistence of runs, saved request presets, theme (System / Light / Dark), and language (**English**, **中文**, **Español**).
+  - Side-by-side **Baseline vs Current Diff** comparing RPS, average/P50/P95/P99 latency, Wire/Body bandwidth, error rate, and overlaid percentile curves.
+
+---
+
+## Project Structure
+
+```text
+LocalLoad/
+├── engine/        # Pure KMP load-testing core (explicitApi(), zero Compose/UI/serialization deps)
+│   └── src/
+│       ├── commonMain/   # Public contracts, SpecValidator, LoadTestSession, MetricsEngine, Diff, Exporter
+│       ├── nettyMain/    # Shared Netty 4 driver (HTTP/1.1, HTTP/2, ALPN, WireByteCountingHandler)
+│       ├── jvmMain/      # Epoll / KQueue / NIO transport selection
+│       ├── androidMain/  # NIO + system JDK SSL transport
+│       ├── iosMain/      # Darwin NSURLSession driver
+│       └── webMain/      # Browser fetch driver via kotlinx-browser
+├── shared/        # Compose Multiplatform + Compose Fluent UI, KoalaPlot charts, ViewModel, JSON storage, i18n
+├── desktopApp/    # Desktop JVM entry point (Compose Desktop, bundled JDK 25 LTS + AOT + ZGC)
+├── androidApp/    # Android entry point
+├── iosApp/        # iOS Swift shell wrapping shared Compose UI
+└── webApp/        # Web (WasmJS & JS) entry point
+```
+
+---
+
+## Prerequisites
+
+- **JDK 25 LTS** (for Desktop release packaging with Project Leyden `AotMode.AotPrebuild` and Generational ZGC; `:engine`, `:shared`, and `:androidApp` continue targeting `JVM_21` bytecode so Android D8/R8, iOS, and Web remain unaffected)
+- **Gradle Wrapper** included (`./gradlew` / `gradlew.bat`)
+- Optional: Xcode on macOS for `:iosApp`, Android SDK/Emulator for `:androidApp`, Chrome for Web browser tests
+
+---
+
+## Common Commands
+
+### Run Apps
+
+- **Desktop**:
   - Standard run: `./gradlew :desktopApp:run`
-- Web app:
-  - Wasm target (faster, modern browsers): `./gradlew :webApp:wasmJsBrowserDevelopmentRun`
-  - JS target (slower, supports older browsers): `./gradlew :webApp:jsBrowserDevelopmentRun`
-- iOS app: open the [/iosApp](./iosApp) directory in Xcode and run it from there.
+  - Hot reload: `./gradlew :desktopApp:hotRun --auto`
+  - Release distributable (JDK 25 LTS + AOT cache `app.aot` + tuned Generational ZGC): `./gradlew :desktopApp:createReleaseDistributable`
+  - Release installer for current OS: `./gradlew :desktopApp:packageReleaseDistributionForCurrentOS`
+  - Optional JDK override: add `-Plocalload.desktopJavaHome=/path/to/jdk-25`
+- **Android**:
+  - Build debug APK: `./gradlew :androidApp:assembleDebug`
+- **Web**:
+  - WasmJS (recommended): `./gradlew :webApp:wasmJsBrowserDevelopmentRun`
+  - JS fallback: `./gradlew :webApp:jsBrowserDevelopmentRun`
+- **iOS**: open `iosApp/` in Xcode and run the app target.
+
+### Run Tests & Benchmarks
+
+```bash
+# Engine & shared unit/integration tests
+./gradlew :engine:jvmTest :engine:testAndroidHostTest :shared:jvmTest :shared:testAndroidHostTest
+
+# Web browser tests (headless Chrome)
+./gradlew :engine:jsBrowserTest :engine:wasmJsBrowserTest
+
+# Loopback benchmark suite (default G1GC)
+./gradlew :engine:jvmTest --tests "org.dsqrwym.localload.engine.NettyLoopbackBenchmarkTest" --rerun-tasks --info
+
+# Loopback benchmark with Generational ZGC
+./gradlew :engine:jvmTest --tests "org.dsqrwym.localload.engine.NettyLoopbackBenchmarkTest" "-Plocalload.testGc=zgc-tuned" --rerun-tasks --info
+```
 
 ---
 
-## LocalLoad Engine 架构说明（当前版本）
+## Design Principles
 
-### 1. 项目定位
-
-本项目是一个基于 Kotlin Multiplatform + Ktor 的轻量级 HTTP 压测引擎核心模块，主要目标是本地快速压测来查看自己的API开发性能是否提升或者变差。用于：
-
-- 并发 HTTP 请求执行
-- 请求延迟统计（默认 TTLB）
-- 跨平台 HTTP Client 抽象
-- 为后续 Scheduler / WorkerPool / Metrics 提供执行基础
-
-### 2. 总体架构分层
-
-```
-┌──────────────────────────────┐
-│        Load Test Layer        │
-│ (Scheduler / WorkerPool -未完成) │
-└──────────────┬───────────────┘
-               ↓
-┌──────────────────────────────┐
-│       Execution Layer         │
-│        KtorExecutor           │
-│   RequestTask → RequestResult │
-└──────────────┬───────────────┘
-               ↓
-┌──────────────────────────────┐
-│      HTTP Abstraction Layer   │
-│        HttpProvider           │
-│   HttpConfig / Capabilities   │
-└──────────────┬───────────────┘
-               ↓
-┌──────────────────────────────┐
-│     Ktor / Platform Engine    │
-│  JVM / Android / iOS / JS     │
-└──────────────────────────────┘
-```
-
-### 3. 当前工程目录结构（已完成）
-
-```
-engine/
-├── http/
-│   ├── HttpProviderCapabilities.kt
-│   └── executor/
-│       ├── HttpConfig.kt
-│       ├── HttpProvider.kt
-│       ├── HttpVersion.kt
-│       ├── HttpProvider.android.kt
-│       ├── HttpProvider.ios.kt
-│       ├── HttpProvider.jvm.kt
-│       ├── HttpProvider.js.kt
-│       └── HttpProvider.wasmJs.kt
-└── execution/
-    ├── RequestTask.kt          (执行输入模型)
-    ├── RequestResult.kt        (执行输出模型)
-    └── KtorExecutor.kt         (核心执行层)
-```
-
-### 4. 各层职责说明
-
-#### 4.1 HTTP 抽象层（HttpProvider Layer）
-
-**📌 HttpProvider.kt**
-
-职责：
-- 创建并持有 HttpClient
-- 统一跨平台 HTTP 实现
-- 管理连接池、线程池等资源生命周期
-
-核心设计：
-```kotlin
-expect class HttpProvider(
-    config: HttpConfig
-) {
-    val capabilities: HttpProviderCapabilities
-    val client: HttpClient
-}
-```
-
-**📌 HttpConfig.kt**
-
-职责：
-- 定义 HTTP 客户端能力配置（影响连接行为）
-
-包含：
-- HTTP version
-- timeout
-- redirect
-- keepAlive
-- compression
-
-```kotlin
-data class HttpConfig(
-    val version: HttpVersion,
-    val connectTimeoutMs: Long,
-    val requestTimeoutMs: Long,
-    val followRedirects: Boolean,
-    val keepAlive: Boolean,
-    val compression: Boolean
-)
-```
-
-**📌 HttpVersion.kt**
-
-职责：
-- HTTP 协议抽象
-
-```kotlin
-enum class HttpVersion {
-    AUTO,
-    HTTP1_1,
-    HTTP2
-}
-```
-
-**📌 HttpProviderCapabilities.kt**
-
-职责：
-- 描述当前平台能力（UI 或上层决策用）
-
-```kotlin
-interface HttpProviderCapabilities {
-    val supportsKeepAlive: Boolean
-    val supportsCompressionControl: Boolean
-    val supportsHttpVersionSelection: Boolean
-}
-```
-
-#### 4.2 Execution Layer（核心执行层）
-
-**📌 RequestTask（输入模型）**
-
-职责：
-- 定义"一个请求应该如何执行"
-
-```kotlin
-data class RequestTask(
-    val id: String,
-    val url: String,
-    val method: HttpMethod,
-    val headers: Map<String, String> = emptyMap(),
-    val body: String? = null
-)
-```
-
-特点：
-- Ktor 原生 HttpMethod
-- 支持 headers / body
-- id 用于 trace 和 metrics
-
-**📌 RequestResult（输出模型）**
-
-职责：
-- 记录一次 HTTP 执行结果
-
-```kotlin
-data class RequestResult(
-    val requestId: String,
-    val success: Boolean,
-    val httpStatus: HttpStatusCode?,
-    val latencyMs: Long,
-    val errorMessage: String? = null
-)
-```
-
-TTLB 定义：
-- latencyMs = 请求开始 → 响应完全接收结束（Time To Last Byte）
-
-**📌 KtorExecutor（执行核心）**
-
-职责：
-- 执行 HTTP 请求
-- 计算 TTLB latency
-- 捕获异常并转为 Result
-- 不参与调度、不管理并发
-
-```kotlin
-class KtorExecutor(
-    private val client: HttpClient
-)
-```
-
-执行逻辑：
-```
-RequestTask
-    ↓
-HttpClient.request()
-    ↓
-bodyAsChannel().discard()   (保证 TTLB)
-    ↓
-RequestResult
-```
-
-当前实现关键点：
-- ✔ TTLB 已固定（默认策略）
-- ✔ Monotonic Time 计时
-- ✔ CancellationException 正确透传
-- ✔ Exception → Result 转换
-
-### 5. 数据流（核心）
-
-```
-Scheduler (未实现)
-      ↓
-RequestTask
-      ↓
-KtorExecutor
-      ↓
-HttpClient (via HttpProvider)
-      ↓
-HTTP Request
-      ↓
-Response (TTLB consumed)
-      ↓
-RequestResult
-      ↓
-MetricsCollector (未实现)
-```
-
-### 6. 已完成 / 未完成状态
-
-**✔ 已完成（Current State）**
-
-HTTP 层：
-- HttpProvider
-- HttpConfig
-- HttpVersion
-- Capabilities
-
-Execution 层：
-- RequestTask
-- RequestResult
-- KtorExecutor（TTLB）
-
-**❌ 未完成（Next Phase）**
-
-1. **WorkerPool（并发控制）**
-   - 职责：
-     - coroutine 并发控制
-     - channel / semaphore
-     - worker lifecycle
-
-2. **Scheduler（流量控制）**
-   - 职责：
-     - RPS 控制
-     - ramp-up
-     - burst traffic
-
-3. **MetricsCollector（指标系统）**
-   - 职责：
-     - p50 / p95 / p99
-     - success rate
-     - throughput
-     - error rate
-
-4. **LoadTestEngine（总控）**
-   - 职责：
-     - orchestration
-     - lifecycle
-     - start / stop test
-
-### 7. 核心设计原则（已确立）
-
-**✔ 1. 分层职责清晰**
-- HttpProvider → 网络能力
-- KtorExecutor → 请求执行
-- Scheduler → 流量控制
-- WorkerPool → 并发控制
-- Metrics → 统计分析
-
-**✔ 2. TTLB 作为唯一标准**
-- 当前定义：latency = request start → full response received
-- 不支持 TTFB 模式（已明确设计决策）
-
-**✔ 3. Executor 只做一件事**
-- Execute HTTP request → return result
-- 不负责：
-  - 并发
-  - 调度
-  - 生命周期
-  - metrics
-
-**✔ 4. HttpClient 生命周期统一管理**
-- HttpProvider owns HttpClient
-- LoadTestEngine controls lifecycle
+1. **Validate on Write, Trust on Hot Path** — `SpecValidator` strictly validates and normalizes URLs, headers, limits, and rate schedules once before a session starts. Drivers consume trusted `PreparedRequestSpec` instances without redundant parsing or allocations.
+2. **Lock-Free Hot Path** — per-connection EventLoop affinity, pre-encoded request `ByteBuf` templates, zero-copy response body discard, fixed-size atomic status/error arrays, and `HdrHistogram` double-buffered recording.
+3. **Honest Platform Capabilities** — unsupported platform features are explicitly disabled via `EngineCapabilities` and explained in the UI rather than silently ignored or faked.
+4. **Raw Numerics in Core, Formatting at the Boundary** — `:engine` deals exclusively in raw units (`latencyNs`, `durationMs`, `bytesRead`, `targetRps`); human-readable formatting and localization live in `:shared`.
 
 ---
 
-Learn more about [Kotlin Multiplatform](https://www.jetbrains.com/help/kotlin-multiplatform-dev/get-started.html),
-[Compose Multiplatform](https://github.com/JetBrains/compose-multiplatform/#compose-multiplatform),
-[Kotlin/Wasm](https://kotl.in/wasm/)…
+## License
 
-We would appreciate your feedback on Compose/Web and Kotlin/Wasm in the public Slack channel [#compose-web](https://slack-chats.kotlinlang.org/c/compose-web).
-If you face any issues, please report them on [YouTrack](https://youtrack.jetbrains.com/newIssue?project=CMP).
+- Source code is licensed under the [MIT License](LICENSE).
+- Bundles **JetBrains Mono Regular** (`jetbrains_mono_regular.ttf`), licensed under the **SIL Open Font License 1.1**, for consistent cross-platform monospace report rendering (including Web WasmJS / JS).

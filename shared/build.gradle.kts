@@ -1,4 +1,3 @@
-import org.jetbrains.kotlin.gradle.ExperimentalWasmDsl
 import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
@@ -6,9 +5,16 @@ plugins {
     alias(libs.plugins.androidMultiplatformLibrary)
     alias(libs.plugins.composeMultiplatform)
     alias(libs.plugins.composeCompiler)
+    alias(libs.plugins.kotlinSerialization)
+}
+
+compose.resources {
+    packageOfResClass = "org.dsqrwym.localload.shared.resources"
 }
 
 kotlin {
+    applyDefaultHierarchyTemplate()
+
     listOf(
         iosArm64(),
         iosSimulatorArm64()
@@ -29,14 +35,17 @@ kotlin {
         browser()
     }
 
-    @OptIn(ExperimentalWasmDsl::class)
     wasmJs {
         browser()
     }
 
-    androidLibrary {
+    android {
         namespace = "org.dsqrwym.localload.shared"
-        compileSdk = libs.versions.android.compileSdk.get().toInt()
+        compileSdk {
+            version = release(libs.versions.android.compileSdk.get().toInt()) {
+                minorApiLevel = libs.versions.android.compileSdkMinor.get().toInt()
+            }
+        }
         minSdk = libs.versions.android.minSdk.get().toInt()
 
         compilerOptions {
@@ -53,40 +62,29 @@ kotlin {
     sourceSets {
         androidMain.dependencies {
             implementation(libs.compose.uiToolingPreview)
-            implementation(libs.ktor.client.okhttp)
-        }
-        jvmMain.dependencies {
-            implementation(libs.ktor.client.okhttp)
-            implementation("org.slf4j:slf4j-simple:2.1.0-alpha1")
-        }
-        iosMain.dependencies {
-            implementation(libs.ktor.client.darwin)
         }
         commonMain.dependencies {
+            // shared 的公开 API 暴露 engine 类型（AppContainer、RunnerSection 等），必须 api 传递到 app 模块编译类路径
+            api(projects.engine)
             implementation(libs.compose.runtime)
             implementation(libs.compose.foundation)
-            implementation(libs.compose.material3)
             implementation(libs.compose.ui)
             implementation(libs.compose.components.resources)
             implementation(libs.compose.uiToolingPreview)
-            implementation(libs.androidx.lifecycle.viewmodelCompose)
-            implementation(libs.androidx.lifecycle.runtimeCompose)
-            // Ktor
-            implementation(libs.ktor.client.core)
-            // Kotlinx DateTime
+            api(libs.kotlinx.coroutines.core)
             implementation(libs.kotlinx.datetime)
-            // Fluent
+            implementation(libs.kotlinx.serialization.json)
             implementation(libs.fluent)
             implementation(libs.fluent.icons.extended)
-            // FastCollect
-            implementation(libs.fastcollect.kotlin)
+            implementation(libs.koalaplot.core)
         }
         commonTest.dependencies {
             implementation(libs.kotlin.test)
+            implementation(libs.kotlinx.coroutines.test)
         }
         webMain.dependencies {
-            implementation(libs.ktor.client.js)
-            implementation(libs.wrappers.browser)
+            // 显式声明 kotlinx-browser，避免依赖 compose.ui 的隐式传递
+            implementation(libs.kotlinx.browser)
         }
     }
 }

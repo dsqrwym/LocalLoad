@@ -4,14 +4,11 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.padding
-import androidx.compose.runtime.Composable
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
-import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Switcher
@@ -21,7 +18,8 @@ import io.github.composefluent.surface.Card
 import org.dsqrwym.localload.shared.resources.Res
 import org.dsqrwym.localload.shared.resources.hint_option_unsupported
 import org.dsqrwym.localload.ui.components.InfoTipIcon
-import org.dsqrwym.localload.ui.components.fieldErrorText
+import org.dsqrwym.localload.ui.components.displayText
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
 import org.dsqrwym.localload.viewmodel.FormFieldError
 import org.jetbrains.compose.resources.stringResource
 
@@ -146,8 +144,41 @@ internal fun UnsupportedHint() {
 internal fun FieldErrorLine(error: FormFieldError?) {
     if (error == null) return
     Text(
-        text = fieldErrorText(error),
+        text = error.displayText(),
         style = FluentTheme.typography.caption,
         color = FluentTheme.colors.system.critical,
     )
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun RunnerFormControlsPreview() {
+    LocalLoadPreviewSurface {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                KpiTile(label = "RPS", value = "12,840", modifier = Modifier.weight(1f))
+                KpiTile(label = "P99", value = "8.20 ms", subtitle = "TTLB", modifier = Modifier.weight(1f))
+            }
+            ClampedNumberField(
+                value = "32",
+                onValueChange = {},
+                onNormalize = {},
+                label = "Concurrency",
+                tooltip = "Number of concurrent connections.",
+                enabled = true,
+            )
+            CapabilitySwitcher(
+                checked = true,
+                text = "Keep-Alive",
+                tooltip = "Reuse persistent TCP connections.",
+                supported = true,
+                enabled = true,
+                onChange = {},
+            )
+        }
+    }
 }

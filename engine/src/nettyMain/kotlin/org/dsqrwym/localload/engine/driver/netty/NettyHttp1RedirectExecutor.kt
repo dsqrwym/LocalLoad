@@ -25,8 +25,8 @@ import org.dsqrwym.localload.engine.config.SpecValidator
 import org.dsqrwym.localload.engine.driver.MetricsSink
 import java.util.concurrent.atomic.AtomicBoolean
 
-internal fun isHttpRedirectStatus(statusCode: Int): Boolean =
-    statusCode == 301 || statusCode == 302 || statusCode == 303 || statusCode == 307 || statusCode == 308
+internal fun Int.isHttpRedirectStatus(): Boolean =
+    this == 301 || this == 302 || this == 303 || this == 307 || this == 308
 
 internal fun resolveHttpRedirectUrl(base: ParsedUrl, location: String): ParsedUrl? {
     val trimmed = location.trim()
@@ -120,7 +120,7 @@ internal class NettyHttp1RedirectExecutor(
                                         rHandled = true
                                         sink.onError(
                                             System.nanoTime() - originStartNs,
-                                            mapNettyError(wf.cause() ?: IllegalStateException("Redirect write failed")),
+                                            (wf.cause() ?: IllegalStateException("Redirect write failed")).toNettyErrorKind(),
                                             expectedIntervalNs,
                                         )
                                     }
@@ -133,7 +133,7 @@ internal class NettyHttp1RedirectExecutor(
                             if (msg is HttpResponse) {
                                 rStatus = msg.status().code()
                                 rBytes = 0L
-                                rLocation = if (isHttpRedirectStatus(rStatus)) {
+                                rLocation = if (rStatus.isHttpRedirectStatus()) {
                                     msg.headers().get(HttpHeaderNames.LOCATION)
                                 } else {
                                     null
@@ -186,7 +186,7 @@ internal class NettyHttp1RedirectExecutor(
                                     if (!startedDuringWarmup) {
                                         sink.onError(
                                             System.nanoTime() - originStartNs,
-                                            mapNettyError(evt.cause()),
+                                            evt.cause().toNettyErrorKind(),
                                             expectedIntervalNs,
                                         )
                                     }
@@ -203,7 +203,7 @@ internal class NettyHttp1RedirectExecutor(
                                 if (!startedDuringWarmup) {
                                     sink.onError(
                                         System.nanoTime() - originStartNs,
-                                        mapNettyError(cause),
+                                        cause.toNettyErrorKind(),
                                         expectedIntervalNs,
                                     )
                                 }
@@ -233,7 +233,7 @@ internal class NettyHttp1RedirectExecutor(
                 if (!startedDuringWarmup) {
                     sink.onError(
                         System.nanoTime() - originStartNs,
-                        mapNettyError(future.cause() ?: IllegalStateException("Redirect connect failed")),
+                        (future.cause() ?: IllegalStateException("Redirect connect failed")).toNettyErrorKind(),
                         expectedIntervalNs,
                     )
                 }

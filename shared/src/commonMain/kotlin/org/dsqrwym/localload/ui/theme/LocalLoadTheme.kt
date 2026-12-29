@@ -6,19 +6,25 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.darkColors
 import io.github.composefluent.lightColors
 import org.dsqrwym.localload.shared.resources.Res
+import org.dsqrwym.localload.shared.resources.ic_localload
 import org.dsqrwym.localload.shared.resources.jetbrains_mono_regular
 import org.dsqrwym.localload.storage.AppThemeMode
 import org.jetbrains.compose.resources.Font
+import org.jetbrains.compose.resources.painterResource
 
 private val LocalLoadAccent = Color(0xFF0067C0)
 
 internal val LocalMonospaceFontFamily = staticCompositionLocalOf<FontFamily> { FontFamily.Monospace }
+
+@Composable
+fun rememberAppIconPainter(): Painter = painterResource(Res.drawable.ic_localload)
 
 object ChartColors {
     val Rps = Color(0xFF0078D4)

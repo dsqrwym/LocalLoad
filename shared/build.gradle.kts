@@ -60,9 +60,6 @@ kotlin {
     }
 
     sourceSets {
-        androidMain.dependencies {
-            implementation(libs.compose.uiToolingPreview)
-        }
         commonMain.dependencies {
             // shared 的公开 API 暴露 engine 类型（AppContainer、RunnerSection 等），必须 api 传递到 app 模块编译类路径
             api(projects.engine)

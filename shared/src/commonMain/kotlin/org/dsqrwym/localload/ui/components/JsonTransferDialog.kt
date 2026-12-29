@@ -1,11 +1,14 @@
 package org.dsqrwym.localload.ui.components
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.ContentDialog
@@ -20,6 +23,7 @@ import org.dsqrwym.localload.shared.resources.action_import_json
 import org.dsqrwym.localload.shared.resources.dialog_export_title
 import org.dsqrwym.localload.shared.resources.dialog_import_hint
 import org.dsqrwym.localload.shared.resources.dialog_import_title
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
 import org.dsqrwym.localload.viewmodel.TransferDialogState
 import org.jetbrains.compose.resources.stringResource
 
@@ -94,6 +98,23 @@ fun JsonTransferDialog(
                         onDismiss()
                     }
                 },
+            )
+        }
+    }
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun JsonTransferDialogPreview() {
+    LocalLoadPreviewSurface {
+        Box(modifier = Modifier.size(640.dp, 420.dp)) {
+            JsonTransferDialog(
+                state = TransferDialogState.ImportJson(text = "{\n    \"entries\": []\n}"),
+                onUpdateImportText = {},
+                onConfirmImport = {},
+                onCopyContent = {},
+                onDismiss = {},
             )
         }
     }

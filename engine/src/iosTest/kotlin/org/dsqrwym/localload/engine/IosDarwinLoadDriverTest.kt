@@ -1,52 +1,15 @@
 package org.dsqrwym.localload.engine
 
-import kotlinx.cinterop.ExperimentalForeignApi
-import kotlinx.cinterop.IntVar
-import kotlinx.cinterop.addressOf
-import kotlinx.cinterop.alloc
-import kotlinx.cinterop.convert
-import kotlinx.cinterop.memScoped
-import kotlinx.cinterop.ptr
-import kotlinx.cinterop.reinterpret
-import kotlinx.cinterop.sizeOf
-import kotlinx.cinterop.usePinned
-import kotlinx.cinterop.value
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.cancel
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.cinterop.*
+import kotlinx.coroutines.*
 import org.dsqrwym.localload.engine.capabilities.EngineLimitation
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.capabilities.currentEngineCapabilities
-import org.dsqrwym.localload.engine.config.HttpMethod
-import org.dsqrwym.localload.engine.config.HttpOptions
-import org.dsqrwym.localload.engine.config.LoadMode
-import org.dsqrwym.localload.engine.config.LoadTestSpec
-import org.dsqrwym.localload.engine.config.StopCondition
-import org.dsqrwym.localload.engine.config.ValidationResult
+import org.dsqrwym.localload.engine.config.*
 import org.dsqrwym.localload.engine.session.LoadTestSession
 import org.dsqrwym.localload.engine.session.SessionState
 import platform.darwin.inet_addr
-import platform.posix.AF_INET
-import platform.posix.SHUT_RDWR
-import platform.posix.SOCK_STREAM
-import platform.posix.SOL_SOCKET
-import platform.posix.SO_REUSEADDR
-import platform.posix.accept
-import platform.posix.bind
-import platform.posix.close
-import platform.posix.getsockname
-import platform.posix.listen
-import platform.posix.recv
-import platform.posix.send
-import platform.posix.setsockopt
-import platform.posix.shutdown
-import platform.posix.sockaddr
-import platform.posix.sockaddr_in
-import platform.posix.socket
-import platform.posix.socklen_tVar
+import platform.posix.*
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.test.Test
@@ -141,8 +104,8 @@ class IosDarwinLoadDriverTest {
     }
 }
 
-private fun swapUInt16Bytes(value: Int): Int =
-    ((value and 0xFF) shl 8) or ((value ushr 8) and 0xFF)
+private fun Int.swapUInt16Bytes(): Int =
+    ((this and 0xFF) shl 8) or ((this ushr 8) and 0xFF)
 
 @OptIn(ExperimentalForeignApi::class)
 private fun allocateAndCloseEphemeralPort(): Int = memScoped {
@@ -154,15 +117,15 @@ private fun allocateAndCloseEphemeralPort(): Int = memScoped {
         addr.sin_family = AF_INET.convert()
         addr.sin_port = 0u
         addr.sin_addr.s_addr = inet_addr("127.0.0.1")
-        check(bind(fd, addr.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_in>().convert()) == 0) {
+        check(bind(fd, addr.ptr.reinterpret(), sizeOf<sockaddr_in>().convert()) == 0) {
             "bind() failed"
         }
         val boundLen = alloc<socklen_tVar>()
         boundLen.value = sizeOf<sockaddr_in>().convert()
-        check(getsockname(fd, addr.ptr.reinterpret<sockaddr>(), boundLen.ptr) == 0) {
+        check(getsockname(fd, addr.ptr.reinterpret(), boundLen.ptr) == 0) {
             "getsockname() failed"
         }
-        swapUInt16Bytes(addr.sin_port.toInt())
+        addr.sin_port.toInt().swapUInt16Bytes()
     } finally {
         close(fd)
     }
@@ -170,11 +133,11 @@ private fun allocateAndCloseEphemeralPort(): Int = memScoped {
 
 @OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class)
 private class PosixLoopbackHttpServer(
-    private val payload: ByteArray,
+    payload: ByteArray,
 ) : AutoCloseable {
     private val running = AtomicBoolean(true)
     private val serverScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
-    private val serverFd: Int
+    private val serverFd: Int = socket(AF_INET, SOCK_STREAM, 0)
     val baseUrl: String
 
     private val getResponseBytes: ByteArray = (
@@ -192,7 +155,6 @@ private class PosixLoopbackHttpServer(
         ).encodeToByteArray()
 
     init {
-        serverFd = socket(AF_INET, SOCK_STREAM, 0)
         check(serverFd >= 0) { "socket() failed" }
 
         val port = memScoped {
@@ -206,7 +168,7 @@ private class PosixLoopbackHttpServer(
             addr.sin_port = 0u
             addr.sin_addr.s_addr = inet_addr("127.0.0.1")
 
-            check(bind(serverFd, addr.ptr.reinterpret<sockaddr>(), sizeOf<sockaddr_in>().convert()) == 0) {
+            check(bind(serverFd, addr.ptr.reinterpret(), sizeOf<sockaddr_in>().convert()) == 0) {
                 "bind() failed"
             }
             check(listen(serverFd, 64) == 0) {
@@ -214,10 +176,10 @@ private class PosixLoopbackHttpServer(
             }
             val boundLen = alloc<socklen_tVar>()
             boundLen.value = sizeOf<sockaddr_in>().convert()
-            check(getsockname(serverFd, addr.ptr.reinterpret<sockaddr>(), boundLen.ptr) == 0) {
+            check(getsockname(serverFd, addr.ptr.reinterpret(), boundLen.ptr) == 0) {
                 "getsockname() failed"
             }
-            swapUInt16Bytes(addr.sin_port.toInt())
+            addr.sin_port.toInt().swapUInt16Bytes()
         }
 
         baseUrl = "http://127.0.0.1:$port"

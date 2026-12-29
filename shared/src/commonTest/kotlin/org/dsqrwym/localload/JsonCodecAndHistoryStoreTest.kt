@@ -8,19 +8,26 @@ import org.dsqrwym.localload.engine.metrics.DistributionStats
 import org.dsqrwym.localload.engine.metrics.LatencyStats
 import org.dsqrwym.localload.engine.metrics.LoadTestReport
 import org.dsqrwym.localload.format.HumanFormatter
+import org.dsqrwym.localload.format.JsonBodyFormatter.expectsJsonBody
+import org.dsqrwym.localload.format.JsonBodyFormatter.prettyPrintJsonOrNull
+import org.dsqrwym.localload.format.JsonBodyFormatter.validateJsonBody
+import org.dsqrwym.localload.format.JsonBodyValidation
 import org.dsqrwym.localload.platform.PlatformBridge
 import org.dsqrwym.localload.storage.AppLanguage
 import org.dsqrwym.localload.storage.AppSettings
 import org.dsqrwym.localload.storage.AppThemeMode
 import org.dsqrwym.localload.storage.HistoryJsonCodec
 import org.dsqrwym.localload.storage.HistoryStore
+import org.dsqrwym.localload.storage.PresetStep
 import org.dsqrwym.localload.storage.RequestPreset
 import org.dsqrwym.localload.storage.SettingsStore
+import org.dsqrwym.localload.viewmodel.HeaderRow
 import org.dsqrwym.localload.viewmodel.LoadTestViewModel
 import org.dsqrwym.localload.viewmodel.supportsRequestBody
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertIs
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -42,22 +49,39 @@ class JsonCodecAndHistoryStoreTest {
         val encoded = HistoryJsonCodec.encodeSettings(AppSettings(AppThemeMode.DARK, AppLanguage.ZH))
         assertEquals(AppSettings(AppThemeMode.DARK, AppLanguage.ZH), HistoryJsonCodec.decodeSettings(encoded).getOrThrow())
 
-        val fallback = HistoryJsonCodec.decodeSettings("""{"themeMode":"UNKNOWN","language":"FR"}""").getOrThrow()
-        assertEquals(AppSettings(AppThemeMode.SYSTEM, AppLanguage.SYSTEM), fallback)
-
-        val coercedSettings = HistoryJsonCodec.decodeSettings("""{"themeMode":null,"language":null}""").getOrThrow()
-        assertEquals(AppSettings(AppThemeMode.SYSTEM, AppLanguage.SYSTEM), coercedSettings)
-
-        val coercedPresets = HistoryJsonCodec.decodePresets(
-            """{"presets":[{"id":"p-null","name":"NullTest","url":"http://127.0.0.1/","concurrency":null,"headers":[{"name":"X-A","value":null}]}]}"""
-        ).getOrThrow()
-        assertEquals(1, coercedPresets.size)
-        assertEquals(32, coercedPresets.single().concurrency)
-        assertEquals(0, coercedPresets.single().ioThreads)
-        assertEquals(listOf("X-A" to ""), coercedPresets.single().headers)
+        // Strict v1 schema: unknown enums, nulls, and partial presets fail explicitly without legacy coercion.
+        assertTrue(HistoryJsonCodec.decodeSettings("""{"themeMode":"UNKNOWN","language":"FR"}""").isFailure)
+        assertTrue(HistoryJsonCodec.decodeSettings("""{"themeMode":null,"language":null}""").isFailure)
+        assertTrue(
+            HistoryJsonCodec.decodePresets(
+                """{"presets":[{"id":"p-partial","name":"Partial","url":"http://127.0.0.1/"}]}"""
+            ).isFailure
+        )
 
         assertTrue(HistoryJsonCodec.decodeSettings("{broken json").isFailure)
         assertTrue(HistoryJsonCodec.decodeSettings("""{"themeMode":"DARK"} trailing""").isFailure)
+    }
+
+    @Test
+    fun jsonBodyFormatterValidatesOffsetsAndPrettyPrints() {
+        assertEquals(JsonBodyValidation.Empty, "   ".validateJsonBody())
+        assertEquals(JsonBodyValidation.Valid, """{"a":1,"b":[true,false]}""".validateJsonBody())
+
+        val invalid = assertIs<JsonBodyValidation.Invalid>("""{"a": }""".validateJsonBody())
+        assertTrue(invalid.detail.isNotBlank())
+        assertTrue("offset" in invalid.detail.lowercase(), "Expected offset in error detail: ${invalid.detail}")
+
+        val formatted = """{"a":1,"b":[true,false]}""".prettyPrintJsonOrNull()
+        assertEquals(
+            "{\n    \"a\": 1,\n    \"b\": [\n        true,\n        false\n    ]\n}",
+            formatted,
+        )
+        assertNull("""{"a": }""".prettyPrintJsonOrNull())
+        assertNull("".prettyPrintJsonOrNull())
+
+        assertTrue(emptyList<HeaderRow>().expectsJsonBody())
+        assertTrue(listOf(HeaderRow(1L, "Content-Type", "application/json; charset=utf-8")).expectsJsonBody())
+        assertFalse(listOf(HeaderRow(1L, "Content-Type", "text/plain")).expectsJsonBody())
     }
 
     @Test
@@ -65,16 +89,18 @@ class JsonCodecAndHistoryStoreTest {
         val preset = RequestPreset(
             id = "p-1",
             name = "Quoted \"line1\"\n\t\u00e9",
+            label = "baseline-v2",
             url = "http://127.0.0.1:8080/api",
             method = HttpMethod.POST,
             headers = listOf("X-Note" to "hello\n\"world\"\\tab\t\u00e9"),
             bodyText = "{\n  \"msg\": \"caf\u00e9\"\n}",
-            modeOption = "CLOSED_LOOP",
+            modeOption = "OPEN_STEP",
             concurrency = 16,
             targetRps = 200.0,
             rampStartRps = 20.0,
             rampTargetRps = 300.0,
             rampUpSec = 15L,
+            steps = listOf(PresetStep(atSec = 0L, rps = 50.0), PresetStep(atSec = 10L, rps = 180.5)),
             maxConcurrency = 64,
             stopOption = "DURATION",
             durationSec = 10L,
@@ -89,6 +115,8 @@ class JsonCodecAndHistoryStoreTest {
             ioThreads = 6,
             connectTimeoutMs = 3_000L,
             requestTimeoutMs = 10_000L,
+            autoStopOnError = true,
+            maxErrorRatePct = 2.5,
         )
         val encoded = HistoryJsonCodec.encodePresets(listOf(preset))
         val decoded = HistoryJsonCodec.decodePresets(encoded).getOrThrow()

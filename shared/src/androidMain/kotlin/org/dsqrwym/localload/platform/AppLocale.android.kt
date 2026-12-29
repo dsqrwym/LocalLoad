@@ -12,9 +12,9 @@ import java.util.Locale
 // Captured once at startup so selecting System after a manual override restores the OS locale.
 private val initialAndroidLocale: Locale = Locale.getDefault()
 
-private fun syncDefaultLocale(targetLocale: Locale) {
-    if (Locale.getDefault() != targetLocale) {
-        Locale.setDefault(targetLocale)
+private fun Locale.syncAsDefault() {
+    if (Locale.getDefault() != this) {
+        Locale.setDefault(this)
     }
 }
 
@@ -28,7 +28,7 @@ actual fun ProvideAppLocale(
     val targetLocale = remember(languageTag) {
         val resolved = if (languageTag.isNullOrBlank()) initialAndroidLocale else Locale.forLanguageTag(languageTag)
         // Update synchronously so Compose Resources reads the new locale on the first composed frame.
-        syncDefaultLocale(resolved)
+        resolved.syncAsDefault()
         resolved
     }
     val localizedConfiguration = remember(baseConfiguration, targetLocale) {

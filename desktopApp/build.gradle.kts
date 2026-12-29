@@ -1,6 +1,5 @@
 import org.jetbrains.compose.desktop.application.dsl.AotMode
 import org.jetbrains.compose.desktop.application.dsl.TargetFormat
-import org.jetbrains.kotlin.gradle.dsl.JvmTarget
 
 plugins {
     alias(libs.plugins.kotlinJvm)
@@ -9,9 +8,7 @@ plugins {
 }
 
 kotlin {
-    compilerOptions {
-        jvmTarget = JvmTarget.JVM_21
-    }
+    jvmToolchain(25)
 }
 
 dependencies {
@@ -36,6 +33,7 @@ compose.desktop {
         mainClass = "org.dsqrwym.localload.MainKt"
         javaHome = desktopJavaHome.get()
         jvmArgs += listOf(
+            "--enable-native-access=ALL-UNNAMED",
             "-XX:+IgnoreUnrecognizedVMOptions",
             "-XX:+UseZGC",
             "-XX:+ZGenerational",
@@ -62,6 +60,7 @@ compose.desktop {
             vendor = "dsqrwym"
 
             windows {
+                iconFile.set(project.file("icons/icon.ico"))
                 menu = true
                 shortcut = true
                 menuGroup = "LocalLoad"
@@ -69,10 +68,12 @@ compose.desktop {
             }
 
             macOS {
+                iconFile.set(project.file("icons/icon.icns"))
                 bundleID = "org.dsqrwym.localload"
             }
 
             linux {
+                iconFile.set(project.file("icons/icon.png"))
                 packageName = "localload"
             }
         }

@@ -19,7 +19,9 @@ kotlin {
         commonMain.dependencies {
             implementation(projects.shared)
 
+            implementation(libs.compose.foundation)
             implementation(libs.compose.ui)
+            implementation(libs.kotlinx.browser)
         }
     }
 }

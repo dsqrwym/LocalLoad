@@ -14,9 +14,9 @@ internal fun RateSpec.toSchedule(): RateSchedule = when (this) {
     is RateSpec.Composite -> CompositeRateSchedule(segments)
 }
 
-internal fun expectedIntervalNsForRps(rps: Double): Long {
-    if (!rps.isFinite() || rps <= 0.0) return 0L
-    return (NS_PER_SECOND / rps).toLong().coerceAtLeast(1L)
+internal fun Double.toExpectedIntervalNs(): Long {
+    if (!isFinite() || this <= 0.0) return 0L
+    return (NS_PER_SECOND / this).toLong().coerceAtLeast(1L)
 }
 
 private class ConstantRateSchedule(

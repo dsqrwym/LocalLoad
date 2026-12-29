@@ -10,8 +10,8 @@ interface PlatformBridge {
     suspend fun pickImportFile(): Result<String?>
 }
 
-internal fun sanitizeStorageFileName(name: String): String =
-    name.replace('/', '_').replace('\\', '_').replace("..", "_")
+internal fun String.sanitizeStorageFileName(): String =
+    replace('/', '_').replace('\\', '_').replace("..", "_")
 
 expect fun createDefaultPlatformBridge(): PlatformBridge
 

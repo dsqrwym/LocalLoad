@@ -20,6 +20,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import org.dsqrwym.localload.ui.theme.LocalMonospaceFontFamily
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -84,8 +85,11 @@ import org.dsqrwym.localload.shared.resources.tooltip_set_baseline
 import org.dsqrwym.localload.shared.resources.tooltip_wire_bytes
 import org.dsqrwym.localload.ui.components.FluentDivider
 import org.dsqrwym.localload.ui.components.FluentTooltip
+import org.dsqrwym.localload.ui.components.InsetVerticalScrollbar
 import org.dsqrwym.localload.ui.components.PercentileCurveCard
-import org.dsqrwym.localload.ui.components.httpVersionLabel
+import org.dsqrwym.localload.ui.components.displayLabel
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
+import org.dsqrwym.localload.ui.preview.PreviewFixtures
 import org.dsqrwym.localload.ui.theme.ChartColors
 import org.dsqrwym.localload.viewmodel.ExportFormat
 import org.jetbrains.compose.resources.stringResource
@@ -99,9 +103,16 @@ fun ReportSection(
     onCompare: (String) -> Unit,
     onCopyText: (String) -> Unit,
     onExport: (LoadTestReport, ExportFormat) -> Unit,
+    topInset: Dp = 0.dp,
+    bottomInset: Dp = 0.dp,
 ) {
     if (report == null) {
-        Box(modifier = Modifier.fillMaxSize().padding(32.dp), contentAlignment = Alignment.Center) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(start = 32.dp, end = 32.dp, top = topInset + 32.dp, bottom = bottomInset + 32.dp),
+            contentAlignment = Alignment.Center,
+        ) {
             Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(stringResource(Res.string.empty_report_title), style = FluentTheme.typography.subtitle)
                 Text(
@@ -127,14 +138,14 @@ fun ReportSection(
     val throughputScroll = rememberScrollState()
     val rawScroll = rememberScrollState()
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollbar(pageScroll, Orientation.Vertical)
-            .verticalScroll(pageScroll)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(pageScroll)
+                .padding(start = 20.dp, end = 20.dp, top = topInset + 14.dp, bottom = bottomInset + 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         // Header card & actions
         Card(modifier = Modifier.fillMaxWidth()) {
             Column(
@@ -151,7 +162,7 @@ fun ReportSection(
                             text = "${report.method.name} ${report.url}",
                             style = FluentTheme.typography.subtitle,
                         )
-                        val versionText = httpVersionLabel(report.httpVersionUsed)
+                        val versionText = report.httpVersionUsed.displayLabel()
                         val meta = buildString {
                             append(report.engineName)
                             append(" • ")
@@ -479,6 +490,8 @@ fun ReportSection(
                 }
             }
         }
+        }
+        InsetVerticalScrollbar(state = pageScroll, topInset = topInset, bottomInset = bottomInset)
     }
 }
 
@@ -521,5 +534,22 @@ internal fun SimpleTableRow(
                 modifier = Modifier.widthIn(min = minCellWidth).padding(end = 8.dp),
             )
         }
+    }
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun ReportSectionPreview() {
+    LocalLoadPreviewSurface {
+        ReportSection(
+            report = PreviewFixtures.sampleCurrentReport,
+            configSummary = "Closed c=32 • 10s",
+            isBaseline = false,
+            onSetBaseline = {},
+            onCompare = {},
+            onCopyText = {},
+            onExport = { _, _ -> },
+        )
     }
 }

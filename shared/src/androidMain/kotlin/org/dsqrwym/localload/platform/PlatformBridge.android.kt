@@ -15,7 +15,7 @@ private class AndroidPlatformBridge(
 
     override suspend fun readStorageFile(fileName: String): Result<String?> = withContext(Dispatchers.IO) {
         runCatching {
-            val safeName = sanitizeStorageFileName(fileName)
+            val safeName = fileName.sanitizeStorageFileName()
             val baseFile = File(storageDir, safeName)
             val backupFile = File(storageDir, "$safeName.bak")
             if (!baseFile.exists() && !backupFile.exists()) return@runCatching null
@@ -26,7 +26,7 @@ private class AndroidPlatformBridge(
     override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (!storageDir.exists()) storageDir.mkdirs()
-            val atomicFile = AtomicFile(File(storageDir, sanitizeStorageFileName(fileName)))
+            val atomicFile = AtomicFile(File(storageDir, fileName.sanitizeStorageFileName()))
             val out = atomicFile.startWrite()
             try {
                 out.write(content.encodeToByteArray())

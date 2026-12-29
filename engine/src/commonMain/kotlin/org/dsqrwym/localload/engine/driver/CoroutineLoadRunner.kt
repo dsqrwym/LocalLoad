@@ -7,7 +7,7 @@ import org.dsqrwym.localload.engine.config.LoadMode
 import org.dsqrwym.localload.engine.config.MS_PER_SECOND
 import org.dsqrwym.localload.engine.config.PreparedRequestSpec
 import org.dsqrwym.localload.engine.config.StopCondition
-import org.dsqrwym.localload.engine.rate.expectedIntervalNsForRps
+import org.dsqrwym.localload.engine.rate.toExpectedIntervalNs
 import org.dsqrwym.localload.engine.rate.toSchedule
 import kotlin.concurrent.atomics.AtomicBoolean
 import kotlin.concurrent.atomics.AtomicLong
@@ -175,7 +175,7 @@ internal object CoroutineLoadRunner {
                                 break
                             }
                             budgetAccum -= 1.0
-                            val expectedIntervalNs = if (isWarmupNow) 0L else expectedIntervalNsForRps(rps)
+                            val expectedIntervalNs = if (isWarmupNow) 0L else rps.toExpectedIntervalNs()
                             val reqJob = launch {
                                 try {
                                     runOne(expectedIntervalNs = expectedIntervalNs, startedDuringWarmup = isWarmupNow)

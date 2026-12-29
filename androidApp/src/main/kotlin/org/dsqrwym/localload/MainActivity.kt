@@ -1,15 +1,26 @@
 package org.dsqrwym.localload
 
 import android.content.Context
+import android.graphics.Color
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.remember
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.tooling.preview.Preview
+import io.github.composefluent.background.Mica
 import org.dsqrwym.localload.di.AppContainer
 import org.dsqrwym.localload.platform.createAndroidPlatformBridge
+import org.dsqrwym.localload.storage.AppLanguage
+import org.dsqrwym.localload.storage.AppThemeMode
+import org.dsqrwym.localload.ui.components.TopCommandBar
+import org.dsqrwym.localload.ui.theme.LocalLoadTheme
+import org.dsqrwym.localload.viewmodel.AppTab
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -18,6 +29,24 @@ class MainActivity : ComponentActivity() {
         val container = retainOrCreateContainer(applicationContext)
 
         setContent {
+            val uiState by container.viewModel.uiState.collectAsState()
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (uiState.themeMode) {
+                AppThemeMode.SYSTEM -> systemDark
+                AppThemeMode.DARK -> true
+                AppThemeMode.LIGHT -> false
+            }
+            LaunchedEffect(isDark) {
+                val barStyle = if (isDark) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(
+                    statusBarStyle = barStyle,
+                    navigationBarStyle = barStyle,
+                )
+            }
             App(container)
         }
     }
@@ -49,7 +78,19 @@ class MainActivity : ComponentActivity() {
 
 @Preview
 @Composable
-fun AppAndroidPreview() {
-    val container = remember { AppContainer() }
-    App(container)
+private fun AppAndroidPreview() {
+    LocalLoadTheme(themeMode = AppThemeMode.DARK) {
+        Mica(modifier = androidx.compose.ui.Modifier) {
+            TopCommandBar(
+                selectedTab = AppTab.RUNNER,
+                engineName = "Netty 4",
+                themeMode = AppThemeMode.DARK,
+                language = AppLanguage.EN,
+                compact = true,
+                onSelectTab = {},
+                onThemeChange = {},
+                onLanguageChange = {},
+            )
+        }
+    }
 }

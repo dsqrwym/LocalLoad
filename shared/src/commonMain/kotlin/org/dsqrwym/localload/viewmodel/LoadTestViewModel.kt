@@ -16,8 +16,12 @@ import org.dsqrwym.localload.engine.metrics.ReportDiffCalculator
 import org.dsqrwym.localload.engine.metrics.ReportExporter
 import org.dsqrwym.localload.engine.session.LoadTestSession
 import org.dsqrwym.localload.engine.session.SessionState
+import org.dsqrwym.localload.format.JsonBodyFormatter.prettyPrintJsonOrNull
 import org.dsqrwym.localload.platform.PlatformBridge
 import org.dsqrwym.localload.storage.*
+import org.dsqrwym.localload.viewmodel.LoadTestFormMapper.formatCleanBound
+import org.dsqrwym.localload.viewmodel.LoadTestFormMapper.formatConfigSummary
+import org.dsqrwym.localload.viewmodel.LoadTestFormMapper.normalizeBounds
 import kotlin.time.Clock
 import kotlin.time.Duration.Companion.milliseconds
 
@@ -77,9 +81,21 @@ class LoadTestViewModel(
                 .onFailure { err ->
                     postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
                 }
-            historyStore.loadPresets().onSuccess { presets ->
-                _uiState.update { it.copy(presets = presets) }
-            }
+            historyStore.loadPresets()
+                .onSuccess { presets ->
+                    _uiState.update { state ->
+                        val nextSelected = state.selectedPresetId
+                            ?.takeIf { id -> presets.any { it.id == id } }
+                            ?: presets.firstOrNull()?.id
+                        state.copy(
+                            presets = presets,
+                            selectedPresetId = nextSelected,
+                        )
+                    }
+                }
+                .onFailure { err ->
+                    postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
+                }
         }
     }
 
@@ -125,6 +141,10 @@ class LoadTestViewModel(
     fun updateMethod(value: HttpMethod) = updateForm { copy(method = value) }
     fun updateLabel(value: String) = updateForm { copy(label = value) }
     fun updateBodyText(value: String) = updateForm { copy(bodyText = value) }
+    fun formatBodyJson() = updateForm {
+        val formatted = bodyText.prettyPrintJsonOrNull() ?: return@updateForm this
+        copy(bodyText = formatted)
+    }
     fun updateModeOption(value: LoadModeOption) = updateForm { copy(modeOption = value, fieldErrors = fieldErrors - "mode") }
     fun updateConcurrency(value: String) = updateForm {
         copy(
@@ -311,7 +331,7 @@ class LoadTestViewModel(
 
     fun normalizeFormBounds() {
         _uiState.update { state ->
-            state.copy(form = LoadTestFormMapper.normalizeForm(state.form))
+            state.copy(form = state.form.normalizeBounds())
         }
     }
 
@@ -323,44 +343,106 @@ class LoadTestViewModel(
         _uiState.update { it.copy(form = it.form.transform()) }
     }
 
+    private fun LoadTestFormState.toRequestPreset(id: String, name: String): RequestPreset = RequestPreset(
+        id = id,
+        name = name,
+        label = label.trim(),
+        url = url.trim(),
+        method = method,
+        headers = headers.filter { it.name.isNotBlank() }.map { it.name.trim() to it.value },
+        bodyText = bodyText,
+        modeOption = modeOption.name,
+        concurrency = concurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_CONCURRENCY,
+        targetRps = targetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
+        rampStartRps = rampStartRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_START_RPS,
+        rampTargetRps = rampTargetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
+        rampUpSec = rampUpSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_UP_SEC,
+        steps = steps.mapNotNull { step ->
+            val atSec = step.atSec.trim().toLongOrNull()
+            val rps = step.rps.trim().toDoubleOrNull()?.takeIf { it.isFinite() }
+            if (atSec != null && rps != null) PresetStep(atSec = atSec, rps = rps) else null
+        },
+        maxConcurrency = maxConcurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_MAX_CONCURRENCY,
+        stopOption = stopOption.name,
+        durationSec = durationSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_DURATION_SEC,
+        totalRequests = totalRequestsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_TOTAL_REQUESTS,
+        warmupSec = warmupSecText.toLongOrNull() ?: 0L,
+        httpVersion = httpVersion,
+        keepAlive = keepAlive,
+        compression = compression,
+        followRedirects = followRedirects,
+        allowInsecureTls = allowInsecureTls,
+        pipeliningFactor = pipeliningText.toIntOrNull() ?: 1,
+        ioThreads = ioThreadsText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_IO_THREADS,
+        connectTimeoutMs = connectTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_CONNECT_TIMEOUT_MS,
+        requestTimeoutMs = requestTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_REQUEST_TIMEOUT_MS,
+        autoStopOnError = autoStopOnError,
+        maxErrorRatePct = maxErrorRatePctText.toDoubleOrNull()?.takeIf { it.isFinite() }
+            ?: LoadTestFormMapper.DEFAULT_MAX_ERROR_RATE_PCT,
+    )
+
+    fun selectPreset(presetId: String) {
+        _uiState.update { state ->
+            if (state.presets.any { it.id == presetId }) {
+                state.copy(selectedPresetId = presetId)
+            } else {
+                state
+            }
+        }
+    }
+
     fun saveCurrentAsPreset() {
-        val form = _uiState.value.form
+        val form = _uiState.value.form.normalizeBounds()
         val name = form.presetNameText.trim().ifEmpty { form.label.trim().ifEmpty { form.url.trim().take(36) } }
         if (name.isEmpty()) return
 
-        val preset = RequestPreset(
+        val preset = form.toRequestPreset(
             id = "preset-${clockEpochMs()}-${nextRowId++}",
             name = name,
-            url = form.url.trim(),
-            method = form.method,
-            headers = form.headers.filter { it.name.isNotBlank() }.map { it.name.trim() to it.value },
-            bodyText = form.bodyText,
-            modeOption = form.modeOption.name,
-            concurrency = form.concurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_CONCURRENCY,
-            targetRps = form.targetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
-            rampStartRps = form.rampStartRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_START_RPS,
-            rampTargetRps = form.rampTargetRpsText.toDoubleOrNull() ?: LoadTestFormMapper.DEFAULT_TARGET_RPS,
-            rampUpSec = form.rampUpSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_RAMP_UP_SEC,
-            maxConcurrency = form.maxConcurrencyText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_MAX_CONCURRENCY,
-            stopOption = form.stopOption.name,
-            durationSec = form.durationSecText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_DURATION_SEC,
-            totalRequests = form.totalRequestsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_TOTAL_REQUESTS,
-            warmupSec = form.warmupSecText.toLongOrNull() ?: 0L,
-            httpVersion = form.httpVersion,
-            keepAlive = form.keepAlive,
-            compression = form.compression,
-            followRedirects = form.followRedirects,
-            allowInsecureTls = form.allowInsecureTls,
-            pipeliningFactor = form.pipeliningText.toIntOrNull() ?: 1,
-            ioThreads = form.ioThreadsText.toIntOrNull() ?: LoadTestFormMapper.DEFAULT_IO_THREADS,
-            connectTimeoutMs = form.connectTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_CONNECT_TIMEOUT_MS,
-            requestTimeoutMs = form.requestTimeoutMsText.toLongOrNull() ?: LoadTestFormMapper.DEFAULT_REQUEST_TIMEOUT_MS,
         )
         val updated = listOf(preset) + _uiState.value.presets.filterNot { it.name == name }
-        _uiState.update { it.copy(presets = updated, form = it.form.copy(presetNameText = "")) }
+        _uiState.update {
+            it.copy(
+                presets = updated,
+                selectedPresetId = preset.id,
+                form = form.copy(presetNameText = ""),
+            )
+        }
         scope.launch {
             historyStore.savePresets(updated)
                 .onSuccess { postBanner(BannerSeverity.SUCCESS, BannerMessageKey.PRESET_SAVED) }
+                .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
+        }
+    }
+
+    fun updatePreset(presetId: String) {
+        val currentPresets = _uiState.value.presets
+        val existingIndex = currentPresets.indexOfFirst { it.id == presetId }
+        if (existingIndex < 0) return
+
+        val existing = currentPresets[existingIndex]
+        val form = _uiState.value.form.normalizeBounds()
+        val targetName = form.presetNameText.trim().ifEmpty { existing.name }
+        val replacement = form.toRequestPreset(id = existing.id, name = targetName)
+        val updated = buildList(currentPresets.size) {
+            currentPresets.forEachIndexed { idx, preset ->
+                if (idx == existingIndex) {
+                    add(replacement)
+                } else if (preset.name != targetName) {
+                    add(preset)
+                }
+            }
+        }
+        _uiState.update {
+            it.copy(
+                presets = updated,
+                selectedPresetId = replacement.id,
+                form = form.copy(presetNameText = ""),
+            )
+        }
+        scope.launch {
+            historyStore.savePresets(updated)
+                .onSuccess { postBanner(BannerSeverity.SUCCESS, BannerMessageKey.PRESET_UPDATED) }
                 .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
         }
     }
@@ -370,18 +452,32 @@ class LoadTestViewModel(
         val modeOption = LoadModeOption.entries.firstOrNull { it.name == preset.modeOption } ?: LoadModeOption.CLOSED_LOOP
         val stopOption = StopConditionOption.entries.firstOrNull { it.name == preset.stopOption } ?: StopConditionOption.DURATION
         _uiState.update {
+            val restoredSteps = if (preset.steps.isNotEmpty()) {
+                preset.steps.map { step ->
+                    StepRow(
+                        id = nextRowId++,
+                        atSec = step.atSec.toString(),
+                        rps = step.rps.formatCleanBound(),
+                    )
+                }
+            } else {
+                it.form.steps
+            }
             it.copy(
+                selectedPresetId = preset.id,
                 form = it.form.copy(
+                    label = preset.label,
                     url = preset.url,
                     method = preset.method,
                     headers = preset.headers.map { [k, v] -> HeaderRow(id = nextRowId++, name = k, value = v) },
                     bodyText = preset.bodyText,
                     modeOption = modeOption,
                     concurrencyText = preset.concurrency.toString(),
-                    targetRpsText = preset.targetRps.toString(),
-                    rampStartRpsText = preset.rampStartRps.toString(),
-                    rampTargetRpsText = preset.rampTargetRps.toString(),
+                    targetRpsText = preset.targetRps.formatCleanBound(),
+                    rampStartRpsText = preset.rampStartRps.formatCleanBound(),
+                    rampTargetRpsText = preset.rampTargetRps.formatCleanBound(),
                     rampUpSecText = preset.rampUpSec.toString(),
+                    steps = restoredSteps,
                     maxConcurrencyText = preset.maxConcurrency.toString(),
                     stopOption = stopOption,
                     durationSecText = preset.durationSec.toString(),
@@ -396,15 +492,30 @@ class LoadTestViewModel(
                     ioThreadsText = preset.ioThreads.toString(),
                     connectTimeoutMsText = preset.connectTimeoutMs.toString(),
                     requestTimeoutMsText = preset.requestTimeoutMs.toString(),
+                    autoStopOnError = preset.autoStopOnError,
+                    maxErrorRatePctText = preset.maxErrorRatePct.formatCleanBound(),
+                    presetNameText = "",
                     fieldErrors = emptyMap(),
                 )
             )
         }
+        postBanner(BannerSeverity.INFO, BannerMessageKey.PRESET_APPLIED)
     }
 
     fun deletePreset(presetId: String) {
-        val updated = _uiState.value.presets.filterNot { it.id == presetId }
-        _uiState.update { it.copy(presets = updated) }
+        val currentPresets = _uiState.value.presets
+        val deletedIndex = currentPresets.indexOfFirst { it.id == presetId }
+        if (deletedIndex < 0) return
+
+        val updated = currentPresets.filterNot { it.id == presetId }
+        _uiState.update { state ->
+            val nextSelected = if (state.selectedPresetId == presetId) {
+                updated.getOrNull(deletedIndex.coerceAtMost(updated.lastIndex))?.id
+            } else {
+                state.selectedPresetId
+            }
+            state.copy(presets = updated, selectedPresetId = nextSelected)
+        }
         scope.launch {
             historyStore.savePresets(updated)
                 .onSuccess { postBanner(BannerSeverity.INFO, BannerMessageKey.PRESET_DELETED) }
@@ -415,7 +526,7 @@ class LoadTestViewModel(
     fun startTest() {
         if (_uiState.value.isRunning) return
 
-        val normalizedForm = LoadTestFormMapper.normalizeForm(_uiState.value.form)
+        val normalizedForm = _uiState.value.form.normalizeBounds()
         _uiState.update { it.copy(form = normalizedForm) }
 
         val spec = buildSpecFromForm(normalizedForm)
@@ -445,7 +556,7 @@ class LoadTestViewModel(
                 cancelCollectors()
                 dismissBanner()
                 activeSession = session
-                activeRunSummary = LoadTestFormMapper.formatConfigSummary(spec)
+                activeRunSummary = spec.formatConfigSummary()
 
                 _uiState.update {
                     it.copy(

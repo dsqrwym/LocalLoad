@@ -37,6 +37,8 @@
     <string name="action_add_header">Añadir cabecera</string>
     <string name="action_add_step">Añadir escalón</string>
     <string name="action_save_preset">Guardar preajuste</string>
+    <string name="action_update_preset">Actualizar</string>
+    <string name="tooltip_update_preset">Sobrescribe el preajuste seleccionado con el formulario actual. Deja el nombre vacío para conservarlo o escribe uno nuevo para renombrarlo.</string>
 
     <string name="section_target">Objetivo y carga</string>
     <string name="section_headers_body">Cabeceras y cuerpo</string>
@@ -123,6 +125,9 @@
     <string name="field_header_value">Valor cabecera</string>
     <string name="field_body">Cuerpo</string>
     <string name="field_body_placeholder">Carga opcional JSON o texto plano</string>
+    <string name="action_format_json">Formatear JSON</string>
+    <string name="tooltip_format_json">Formatea el cuerpo JSON válido con sangría de 4 espacios.</string>
+    <string name="hint_json_valid">JSON válido</string>
     <string name="field_http_version">Versión HTTP</string>
     <string name="http_version_auto">Auto (HTTPS → HTTP/2)</string>
     <string name="http_version_1_1">HTTP/1.1</string>
@@ -226,11 +231,14 @@
     <string name="msg_import_failed">Error al importar: %1$s</string>
     <string name="msg_storage_failed">Error de almacenamiento: %1$s</string>
     <string name="msg_preset_saved">Preajuste guardado.</string>
+    <string name="msg_preset_updated">Preajuste actualizado.</string>
+    <string name="msg_preset_applied">Preajuste aplicado.</string>
     <string name="msg_preset_deleted">Preajuste eliminado.</string>
     <string name="msg_baseline_set">Línea base actualizada.</string>
     <string name="msg_validation_failed">Corrige los campos marcados antes de iniciar.</string>
 
     <string name="err_invalid_number">Introduce un número válido.</string>
+    <string name="err_invalid_json">JSON no válido: %1$s</string>
     <string name="err_invalid_url">Introduce una URL http:// o https:// válida sin espacios.</string>
     <string name="err_unsupported_scheme">Solo se admiten esquemas http:// y https://.</string>
     <string name="err_invalid_port">El puerto debe estar entre 1 y 65535.</string>

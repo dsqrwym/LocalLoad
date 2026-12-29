@@ -14,8 +14,8 @@ import java.util.concurrent.CompletionException
 import java.util.concurrent.ExecutionException
 import javax.net.ssl.SSLException
 
-internal fun mapNettyError(cause: Throwable): RequestErrorKind {
-    var current: Throwable? = cause
+internal fun Throwable.toNettyErrorKind(): RequestErrorKind {
+    var current: Throwable? = this
     var depth = 0
     while (current != null && depth < MAX_CAUSE_DEPTH) {
         if (current is CompletionException || current is ExecutionException) {

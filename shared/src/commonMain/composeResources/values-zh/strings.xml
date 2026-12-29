@@ -37,6 +37,8 @@
     <string name="action_add_header">添加请求头</string>
     <string name="action_add_step">添加阶梯</string>
     <string name="action_save_preset">保存预设</string>
+    <string name="action_update_preset">更新</string>
+    <string name="tooltip_update_preset">使用当前表单覆盖所选预设。预设名称留空则保留原名，填写新名称则同时重命名。</string>
 
     <string name="section_target">目标与负载</string>
     <string name="section_headers_body">请求头与请求体</string>
@@ -123,6 +125,9 @@
     <string name="field_header_value">Header 值</string>
     <string name="field_body">请求体</string>
     <string name="field_body_placeholder">可选 JSON 或纯文本载荷</string>
+    <string name="action_format_json">格式化 JSON</string>
+    <string name="tooltip_format_json">将语法有效的 JSON 请求体一键美化为 4 空格缩进格式。</string>
+    <string name="hint_json_valid">JSON 有效</string>
     <string name="field_http_version">HTTP 版本</string>
     <string name="http_version_auto">自动（HTTPS → HTTP/2）</string>
     <string name="http_version_1_1">HTTP/1.1</string>
@@ -226,11 +231,14 @@
     <string name="msg_import_failed">导入失败：%1$s</string>
     <string name="msg_storage_failed">存储异常：%1$s</string>
     <string name="msg_preset_saved">预设已保存。</string>
+    <string name="msg_preset_updated">预设已更新。</string>
+    <string name="msg_preset_applied">已应用预设。</string>
     <string name="msg_preset_deleted">预设已删除。</string>
     <string name="msg_baseline_set">基线已更新。</string>
     <string name="msg_validation_failed">请先修正标记的表单参数后再开始压测。</string>
 
     <string name="err_invalid_number">请输入合法的数字。</string>
+    <string name="err_invalid_json">JSON 语法错误：%1$s</string>
     <string name="err_invalid_url">请输入合法且不含空格的 http:// 或 https:// URL。</string>
     <string name="err_unsupported_scheme">仅支持 http:// 与 https:// 协议。</string>
     <string name="err_invalid_port">端口必须在 1 到 65535 之间。</string>

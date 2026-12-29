@@ -1,6 +1,8 @@
 package org.dsqrwym.localload
 
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
@@ -12,6 +14,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import org.dsqrwym.localload.di.AppContainer
 import org.dsqrwym.localload.engine.session.SessionState
 import org.dsqrwym.localload.platform.PlatformBridge
+import org.dsqrwym.localload.ui.theme.rememberAppIconPainter
 import org.dsqrwym.localload.viewmodel.AppTab
 import org.dsqrwym.localload.viewmodel.StopConditionOption
 import java.awt.Dimension
@@ -50,8 +53,11 @@ fun main() {
             },
             state = windowState,
             title = "LocalLoad",
+            icon = rememberAppIconPainter(),
         ) {
             window.minimumSize = Dimension(920, 640)
+            val uiState by container.viewModel.uiState.collectAsState()
+            SyncDesktopWindowTheme(window = window, themeMode = uiState.themeMode)
             App(container)
 
             if (isAotTrainingRun) {

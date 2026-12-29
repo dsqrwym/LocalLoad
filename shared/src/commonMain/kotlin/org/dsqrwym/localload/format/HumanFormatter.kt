@@ -57,13 +57,13 @@ object HumanFormatter {
     fun formatRps(rps: Double): String {
         if (!rps.isFinite()) return "—"
         return if (abs(rps) >= 100.0) {
-            formatWithGrouping(rps.roundToLong())
+            rps.roundToLong().formatWithGrouping()
         } else {
             formatFixed(rps, 1)
         }
     }
 
-    fun formatCount(count: Long): String = formatWithGrouping(count)
+    fun formatCount(count: Long): String = count.formatWithGrouping()
 
     fun formatPercent(ratio: Double): String {
         if (!ratio.isFinite()) return "—"
@@ -120,16 +120,16 @@ object HumanFormatter {
                 rows = listOf(
                     listOf(
                         "Latency",
-                        formatNsAsMs(report.latency.minNs.toDouble()),
-                        formatNsAsMs(report.latency.p50Ns.toDouble()),
-                        formatNsAsMs(report.latency.p75Ns.toDouble()),
-                        formatNsAsMs(report.latency.p90Ns.toDouble()),
-                        formatNsAsMs(report.latency.p95Ns.toDouble()),
-                        formatNsAsMs(report.latency.p99Ns.toDouble()),
-                        formatNsAsMs(report.latency.p999Ns.toDouble()),
-                        formatNsAsMs(report.latency.maxNs.toDouble()),
-                        formatNsAsMs(report.latency.avgNs),
-                        formatNsAsMs(report.latency.stdevNs),
+                        report.latency.minNs.toDouble().formatNsAsMs(),
+                        report.latency.p50Ns.toDouble().formatNsAsMs(),
+                        report.latency.p75Ns.toDouble().formatNsAsMs(),
+                        report.latency.p90Ns.toDouble().formatNsAsMs(),
+                        report.latency.p95Ns.toDouble().formatNsAsMs(),
+                        report.latency.p99Ns.toDouble().formatNsAsMs(),
+                        report.latency.p999Ns.toDouble().formatNsAsMs(),
+                        report.latency.maxNs.toDouble().formatNsAsMs(),
+                        report.latency.avgNs.formatNsAsMs(),
+                        report.latency.stdevNs.formatNsAsMs(),
                     )
                 ),
             )
@@ -213,8 +213,8 @@ object HumanFormatter {
         appendLine("  Body Read      : ${formatBytes(report.totalBodyBytesRead.toDouble())}")
     }
 
-    private fun formatNsAsMs(latencyNs: Double): String =
-        formatFixed(latencyNs / NS_PER_MS, 2)
+    private fun Double.formatNsAsMs(): String =
+        formatFixed(this / NS_PER_MS, 2)
 
     private fun formatTable(
         headers: List<String>,
@@ -246,9 +246,9 @@ object HumanFormatter {
         }
     }
 
-    private fun formatWithGrouping(value: Long): String {
-        val sign = if (value < 0L) "-" else ""
-        val digits = abs(value).toString()
+    private fun Long.formatWithGrouping(): String {
+        val sign = if (this < 0L) "-" else ""
+        val digits = abs(this).toString()
         if (digits.length <= 3) return "$sign$digits"
         val out = StringBuilder(sign)
         val firstGroupLen = digits.length % 3

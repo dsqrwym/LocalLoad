@@ -19,6 +19,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import org.dsqrwym.localload.ui.theme.LocalMonospaceFontFamily
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Button
@@ -66,7 +67,9 @@ import org.dsqrwym.localload.ui.components.FluentDivider
 import org.dsqrwym.localload.ui.components.FluentTooltip
 import org.dsqrwym.localload.ui.components.LiveLatencyChartCard
 import org.dsqrwym.localload.ui.components.LiveRpsChartCard
-import org.dsqrwym.localload.ui.components.sessionStateLabel
+import org.dsqrwym.localload.ui.components.displayLabel
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
+import org.dsqrwym.localload.ui.preview.PreviewFixtures
 import org.dsqrwym.localload.viewmodel.LiveChartPoint
 import org.dsqrwym.localload.viewmodel.LoadTestFormState
 import org.dsqrwym.localload.viewmodel.LoadTestViewModel
@@ -101,7 +104,7 @@ internal fun LiveColumn(
                     style = FluentTheme.typography.bodyStrong,
                 )
                 Text(
-                    text = sessionStateLabel(sessionState),
+                    text = sessionState.displayLabel(),
                     style = FluentTheme.typography.bodyStrong,
                     color = when (sessionState) {
                         is SessionState.Running -> FluentTheme.colors.system.success
@@ -144,7 +147,7 @@ internal fun LiveColumn(
             }
             if (sessionState is SessionState.Failed) {
                 InfoBar(
-                    title = { Text(sessionStateLabel(sessionState)) },
+                    title = { Text(sessionState.displayLabel()) },
                     message = { Text(sessionState.message) },
                     severity = InfoBarSeverity.Critical,
                     modifier = Modifier.fillMaxWidth(),
@@ -306,4 +309,29 @@ internal fun LiveColumn(
         title = stringResource(Res.string.chart_live_latency),
         points = chartPoints,
     )
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun RunnerLiveDashboardPreview() {
+    LocalLoadPreviewSurface {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LiveColumn(
+                form = PreviewFixtures.sampleForm,
+                capabilities = PreviewFixtures.sampleCapabilities,
+                sessionState = SessionState.Completed(PreviewFixtures.sampleCurrentReport),
+                isRunning = false,
+                liveMetrics = PreviewFixtures.sampleLiveMetrics,
+                chartPoints = PreviewFixtures.sampleChartPoints,
+                activeReport = PreviewFixtures.sampleCurrentReport,
+                activeConfigSummary = "Closed c=32 • 10s",
+                onCopySummary = {},
+                onViewFullReport = {},
+            )
+        }
+    }
 }

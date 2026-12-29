@@ -20,12 +20,12 @@ internal const val SHUTDOWN_QUIET_PERIOD_SEC = 0L
 internal const val SHUTDOWN_TIMEOUT_SEC = 2L
 internal const val OPEN_LOOP_IDLE_PARK_NS = 200_000L
 
-internal fun encodeHttp11Request(spec: PreparedRequestSpec): ByteArray {
+internal fun PreparedRequestSpec.encodeHttp11Request(): ByteArray {
     return buildRawHttp11Bytes(
-        method = spec.spec.method,
-        pathAndQuery = spec.url.pathAndQuery,
-        headers = spec.normalizedHeaders,
-        bodyBytes = spec.bodyBytes,
+        method = spec.method,
+        pathAndQuery = url.pathAndQuery,
+        headers = normalizedHeaders,
+        bodyBytes = bodyBytes,
     )
 }
 
@@ -56,26 +56,26 @@ internal fun encodeHttp11RedirectRequest(
     )
 }
 
-internal fun allocateRequestTemplate(rawBytes: ByteArray): ByteBuf {
-    val buf = Unpooled.directBuffer(rawBytes.size)
-    buf.writeBytes(rawBytes)
+internal fun ByteArray.allocateRequestTemplate(): ByteBuf {
+    val buf = Unpooled.directBuffer(size)
+    buf.writeBytes(this)
     return buf.asReadOnly()
 }
 
-internal fun allocateBodyTemplate(bodyBytes: ByteArray): ByteBuf? {
-    if (bodyBytes.isEmpty()) return null
-    val buf = Unpooled.directBuffer(bodyBytes.size)
-    buf.writeBytes(bodyBytes)
+internal fun ByteArray.allocateBodyTemplate(): ByteBuf? {
+    if (isEmpty()) return null
+    val buf = Unpooled.directBuffer(size)
+    buf.writeBytes(this)
     return buf.asReadOnly()
 }
 
-internal fun buildHttp2Headers(spec: PreparedRequestSpec): Http2Headers {
+internal fun PreparedRequestSpec.toHttp2Headers(): Http2Headers {
     val headers = DefaultHttp2Headers(false)
-        .method(spec.spec.method.name)
-        .scheme(spec.url.scheme)
-        .authority(spec.url.hostHeader)
-        .path(spec.url.pathAndQuery)
-    for ([rawName, value] in spec.normalizedHeaders) {
+        .method(spec.method.name)
+        .scheme(url.scheme)
+        .authority(url.hostHeader)
+        .path(url.pathAndQuery)
+    for ([rawName, value] in normalizedHeaders) {
         val lower = rawName.lowercase()
         // RFC 9113 forbids connection-specific headers and replaces Host with :authority.
         if (

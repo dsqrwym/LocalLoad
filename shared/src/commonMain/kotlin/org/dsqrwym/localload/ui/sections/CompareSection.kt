@@ -17,6 +17,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.ComboBox
@@ -47,7 +49,10 @@ import org.dsqrwym.localload.shared.resources.kpi_latency_p99
 import org.dsqrwym.localload.shared.resources.kpi_wire_bandwidth
 import org.dsqrwym.localload.storage.HistoryEntry
 import org.dsqrwym.localload.ui.components.FluentDivider
+import org.dsqrwym.localload.ui.components.InsetVerticalScrollbar
 import org.dsqrwym.localload.ui.components.PercentileCurveCard
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
+import org.dsqrwym.localload.ui.preview.PreviewFixtures
 import org.dsqrwym.localload.ui.theme.ChartColors
 import org.jetbrains.compose.resources.stringResource
 
@@ -59,6 +64,8 @@ fun CompareSection(
     diff: ReportDiff?,
     onSelectBaseline: (String) -> Unit,
     onSelectCurrent: (String) -> Unit,
+    topInset: Dp = 0.dp,
+    bottomInset: Dp = 0.dp,
 ) {
     val pageScroll = rememberScrollState()
     val diffScroll = rememberScrollState()
@@ -76,14 +83,14 @@ fun CompareSection(
     val baseReport = baseIdx?.let { history[it].report }
     val currReport = currIdx?.let { history[it].report }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .scrollbar(pageScroll, Orientation.Vertical)
-            .verticalScroll(pageScroll)
-            .padding(horizontal = 20.dp, vertical = 14.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
+    Box(modifier = Modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(pageScroll)
+                .padding(start = 20.dp, end = 20.dp, top = topInset + 14.dp, bottom = bottomInset + 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
         Card(modifier = Modifier.fillMaxWidth()) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(16.dp),
@@ -215,6 +222,8 @@ fun CompareSection(
             ),
             colors = listOf(ChartColors.Baseline, ChartColors.Current),
         )
+        }
+        InsetVerticalScrollbar(state = pageScroll, topInset = topInset, bottomInset = bottomInset)
     }
 }
 
@@ -245,6 +254,22 @@ private fun DiffRow(
             softWrap = false,
             maxLines = 1,
             modifier = Modifier.widthIn(min = 120.dp),
+        )
+    }
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun CompareSectionPreview() {
+    LocalLoadPreviewSurface {
+        CompareSection(
+            history = PreviewFixtures.sampleHistory,
+            baselineId = PreviewFixtures.sampleBaselineReport.id,
+            currentId = PreviewFixtures.sampleCurrentReport.id,
+            diff = PreviewFixtures.sampleDiff,
+            onSelectBaseline = {},
+            onSelectCurrent = {},
         )
     }
 }

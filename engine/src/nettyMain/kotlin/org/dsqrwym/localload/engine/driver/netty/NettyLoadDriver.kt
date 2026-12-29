@@ -20,7 +20,7 @@ import org.dsqrwym.localload.engine.config.PreparedRequestSpec
 import org.dsqrwym.localload.engine.config.StopCondition
 import org.dsqrwym.localload.engine.driver.MetricsSink
 import org.dsqrwym.localload.engine.driver.StopSignal
-import org.dsqrwym.localload.engine.rate.expectedIntervalNsForRps
+import org.dsqrwym.localload.engine.rate.toExpectedIntervalNs
 import org.dsqrwym.localload.engine.rate.toSchedule
 import java.util.concurrent.ConcurrentLinkedQueue
 import java.util.concurrent.TimeUnit
@@ -52,9 +52,9 @@ internal class NettyLoadDriver(
             (spec.spec.http.version == HttpVersion.AUTO && spec.url.isTls)
 
         val eventLoopGroup = transport.createEventLoopGroup(workerThreads)
-        val requestTemplate: ByteBuf = allocateRequestTemplate(encodeHttp11Request(spec))
-        val http2Headers = if (useHttp2Path) buildHttp2Headers(spec) else null
-        val bodyTemplate: ByteBuf? = if (useHttp2Path) allocateBodyTemplate(spec.bodyBytes) else null
+        val requestTemplate: ByteBuf = spec.encodeHttp11Request().allocateRequestTemplate()
+        val http2Headers = if (useHttp2Path) spec.toHttp2Headers() else null
+        val bodyTemplate: ByteBuf? = if (useHttp2Path) spec.bodyBytes.allocateBodyTemplate() else null
         val sslContext = if (spec.url.isTls) {
             transport.createSslContext(spec.spec.http.allowInsecureTls, spec.spec.http.version)
         } else {
@@ -189,7 +189,7 @@ internal class NettyLoadDriver(
                                 continue
                             }
 
-                            val intervalNs = expectedIntervalNsForRps(rps)
+                            val intervalNs = rps.toExpectedIntervalNs()
                             val nowNs = System.nanoTime()
                             val waitNs = nextSendNs - nowNs
                             if (waitNs > 0L) {

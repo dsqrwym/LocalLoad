@@ -35,8 +35,10 @@ import org.dsqrwym.localload.shared.resources.msg_copied
 import org.dsqrwym.localload.shared.resources.msg_exported_to
 import org.dsqrwym.localload.shared.resources.msg_import_failed
 import org.dsqrwym.localload.shared.resources.msg_imported
+import org.dsqrwym.localload.shared.resources.msg_preset_applied
 import org.dsqrwym.localload.shared.resources.msg_preset_deleted
 import org.dsqrwym.localload.shared.resources.msg_preset_saved
+import org.dsqrwym.localload.shared.resources.msg_preset_updated
 import org.dsqrwym.localload.shared.resources.msg_storage_failed
 import org.dsqrwym.localload.shared.resources.msg_validation_failed
 import org.dsqrwym.localload.shared.resources.status_cancelled
@@ -54,14 +56,14 @@ import org.dsqrwym.localload.viewmodel.FormFieldError
 import org.jetbrains.compose.resources.stringResource
 
 @Composable
-fun httpVersionLabel(version: HttpVersion): String = when (version) {
+fun HttpVersion.displayLabel(): String = when (this) {
     HttpVersion.AUTO -> stringResource(Res.string.http_version_auto)
     HttpVersion.HTTP_1_1 -> stringResource(Res.string.http_version_1_1)
     HttpVersion.HTTP_2 -> stringResource(Res.string.http_version_2)
 }
 
 @Composable
-fun limitationText(limitation: EngineLimitation): String = when (limitation) {
+fun EngineLimitation.displayText(): String = when (this) {
     EngineLimitation.BROWSER_CORS_RESTRICTED -> stringResource(Res.string.limitation_cors)
     EngineLimitation.BROWSER_CONNECTION_LIMIT -> stringResource(Res.string.limitation_connection_limit)
     EngineLimitation.BROWSER_FORBIDDEN_HEADERS -> stringResource(Res.string.limitation_forbidden_headers)
@@ -70,7 +72,7 @@ fun limitationText(limitation: EngineLimitation): String = when (limitation) {
 }
 
 @Composable
-fun sessionStateLabel(state: SessionState): String = when (state) {
+fun SessionState.displayLabel(): String = when (this) {
     is SessionState.Idle -> stringResource(Res.string.status_idle)
     is SessionState.Preparing -> stringResource(Res.string.status_preparing)
     is SessionState.WarmingUp -> stringResource(Res.string.status_warming_up)
@@ -82,9 +84,9 @@ fun sessionStateLabel(state: SessionState): String = when (state) {
 }
 
 @Composable
-fun fieldErrorText(error: FormFieldError): String = when (error.kind) {
+fun FormFieldError.displayText(): String = when (kind) {
     FormErrorKind.INVALID_NUMBER -> stringResource(Res.string.err_invalid_number)
-    FormErrorKind.VALIDATION_ERROR -> when (error.code) {
+    FormErrorKind.VALIDATION_ERROR -> when (code) {
         ValidationErrorCode.INVALID_URL -> stringResource(Res.string.err_invalid_url)
         ValidationErrorCode.UNSUPPORTED_SCHEME -> stringResource(Res.string.err_unsupported_scheme)
         ValidationErrorCode.INVALID_PORT -> stringResource(Res.string.err_invalid_port)
@@ -105,13 +107,15 @@ fun fieldErrorText(error: FormFieldError): String = when (error.kind) {
 }
 
 @Composable
-fun bannerText(banner: FeedbackBanner): String = when (banner.messageKey) {
+fun FeedbackBanner.displayText(): String = when (messageKey) {
     BannerMessageKey.COPIED -> stringResource(Res.string.msg_copied)
-    BannerMessageKey.EXPORTED_TO -> stringResource(Res.string.msg_exported_to, banner.argument ?: "")
-    BannerMessageKey.IMPORTED -> stringResource(Res.string.msg_imported, banner.argument?.toIntOrNull() ?: 0)
-    BannerMessageKey.IMPORT_FAILED -> stringResource(Res.string.msg_import_failed, banner.argument ?: "")
-    BannerMessageKey.STORAGE_FAILED -> stringResource(Res.string.msg_storage_failed, banner.argument ?: "")
+    BannerMessageKey.EXPORTED_TO -> stringResource(Res.string.msg_exported_to, argument ?: "")
+    BannerMessageKey.IMPORTED -> stringResource(Res.string.msg_imported, argument?.toIntOrNull() ?: 0)
+    BannerMessageKey.IMPORT_FAILED -> stringResource(Res.string.msg_import_failed, argument ?: "")
+    BannerMessageKey.STORAGE_FAILED -> stringResource(Res.string.msg_storage_failed, argument ?: "")
     BannerMessageKey.PRESET_SAVED -> stringResource(Res.string.msg_preset_saved)
+    BannerMessageKey.PRESET_UPDATED -> stringResource(Res.string.msg_preset_updated)
+    BannerMessageKey.PRESET_APPLIED -> stringResource(Res.string.msg_preset_applied)
     BannerMessageKey.PRESET_DELETED -> stringResource(Res.string.msg_preset_deleted)
     BannerMessageKey.BASELINE_SET -> stringResource(Res.string.msg_baseline_set)
     BannerMessageKey.VALIDATION_FAILED -> stringResource(Res.string.msg_validation_failed)

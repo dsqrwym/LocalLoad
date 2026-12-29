@@ -28,9 +28,15 @@ data class HistoryEntry(
     val configSummary: String? = null,
 )
 
+data class PresetStep(
+    val atSec: Long,
+    val rps: Double,
+)
+
 data class RequestPreset(
     val id: String,
     val name: String,
+    val label: String,
     val url: String,
     val method: HttpMethod,
     val headers: List<Pair<String, String>>,
@@ -41,6 +47,7 @@ data class RequestPreset(
     val rampStartRps: Double,
     val rampTargetRps: Double,
     val rampUpSec: Long,
+    val steps: List<PresetStep>,
     val maxConcurrency: Int,
     val stopOption: String,
     val durationSec: Long,
@@ -52,7 +59,9 @@ data class RequestPreset(
     val followRedirects: Boolean,
     val allowInsecureTls: Boolean,
     val pipeliningFactor: Int,
-    val ioThreads: Int = 0,
+    val ioThreads: Int,
     val connectTimeoutMs: Long,
     val requestTimeoutMs: Long,
+    val autoStopOnError: Boolean,
+    val maxErrorRatePct: Double,
 )

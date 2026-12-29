@@ -237,7 +237,7 @@ internal class NettyHttp2ConnectionSlot(
                             }
 
                             override fun handshakeFailure(ctx: ChannelHandlerContext, cause: Throwable) {
-                                recordNegotiationFailure(ctx, connectStartNs, mapNettyError(cause))
+                                recordNegotiationFailure(ctx, connectStartNs, cause.toNettyErrorKind())
                             }
                         })
                     } else {
@@ -258,7 +258,7 @@ internal class NettyHttp2ConnectionSlot(
             }
             if (!future.isSuccess) {
                 val cause = future.cause() ?: IllegalStateException("Connect failed")
-                val errorKind = mapNettyError(cause)
+                val errorKind = cause.toNettyErrorKind()
                 val latencyNs = System.nanoTime() - connectStartNs
                 val hadPendingOpenLoop = pendingOpenLoopDispatch
                 val pendingWarmup = pendingStartedDuringWarmup
@@ -657,7 +657,7 @@ internal class NettyHttp2ConnectionSlot(
             endStream: Boolean,
         ) {
             val state = activeStreams.get(streamId) ?: return
-            val status = parseStatusCode(headers.status())
+            val status = headers.status().parseHttpStatusCode()
             if (status in 100..199) {
                 return // Informational headers; wait for final status.
             }
@@ -736,7 +736,7 @@ internal class NettyHttp2ConnectionSlot(
 
         override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
             if (!activeStreams.isEmpty() && !shuttingDown && !stopSignal.isStopped) {
-                failAllH2Streams(mapNettyError(cause))
+                failAllH2Streams(cause.toNettyErrorKind())
             }
             ctx.close()
         }
@@ -746,11 +746,11 @@ internal class NettyHttp2ConnectionSlot(
         }
     }
 
-    private fun parseStatusCode(status: CharSequence?): Int {
-        if (status == null || status.length < 3) return 0
-        val d0 = status[0] - '0'
-        val d1 = status[1] - '0'
-        val d2 = status[2] - '0'
+    private fun CharSequence?.parseHttpStatusCode(): Int {
+        if (this == null || length < 3) return 0
+        val d0 = this[0] - '0'
+        val d1 = this[1] - '0'
+        val d2 = this[2] - '0'
         if (d0 !in 0..9 || d1 !in 0..9 || d2 !in 0..9) return 0
         return d0 * 100 + d1 * 10 + d2
     }

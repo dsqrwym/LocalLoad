@@ -223,7 +223,7 @@ internal class NettyAlpnHttp1Fallback(
         override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
             if (evt is SslHandshakeCompletionEvent && !evt.isSuccess) {
                 if (inFlight > 0 && !isStopping()) {
-                    failAll(mapNettyError(evt.cause()))
+                    failAll(evt.cause().toNettyErrorKind())
                 }
                 ctx.close()
                 return
@@ -233,7 +233,7 @@ internal class NettyAlpnHttp1Fallback(
 
         override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
             if (inFlight > 0 && !isStopping()) {
-                failAll(mapNettyError(cause))
+                failAll(cause.toNettyErrorKind())
             }
             ctx.close()
         }

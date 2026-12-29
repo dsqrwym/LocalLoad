@@ -187,7 +187,7 @@ public object SpecValidator {
         val presentLowerNames = mutableSetOf<String>()
         for ([rawName, rawValue] in spec.headers) {
             val name = rawName.trim()
-            if (name.isEmpty() || !isValidHeaderName(name)) {
+            if (name.isEmpty() || !name.isValidHeaderName()) {
                 errors.add(
                     ValidationError(
                         field = "headers.$rawName",
@@ -444,8 +444,8 @@ public object SpecValidator {
     }
 
     // RFC 9110 tchar token check for HTTP field names.
-    private fun isValidHeaderName(name: String): Boolean {
-        for (ch in name) {
+    private fun String.isValidHeaderName(): Boolean {
+        for (ch in this) {
             val isTokenChar =
                 ch in 'a'..'z' ||
                     ch in 'A'..'Z' ||

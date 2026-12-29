@@ -154,7 +154,7 @@ private class IosPlatformLoadDriver : LoadDriver {
                         SingleRequestOutcome(
                             statusCode = 0,
                             bodyBytesRead = data?.length?.toLong() ?: 0L,
-                            errorKind = mapNsError(error),
+                            errorKind = error.toRequestErrorKind(),
                         )
                     )
                 }
@@ -171,7 +171,7 @@ private class IosPlatformLoadDriver : LoadDriver {
         task.resume()
     }
 
-    private fun mapNsError(error: NSError): RequestErrorKind = when (error.code) {
+    private fun NSError.toRequestErrorKind(): RequestErrorKind = when (code) {
         NSURLErrorTimedOut -> RequestErrorKind.REQUEST_TIMEOUT
         NSURLErrorCannotConnectToHost -> RequestErrorKind.CONNECTION_REFUSED
         NSURLErrorNetworkConnectionLost, NSURLErrorNotConnectedToInternet -> RequestErrorKind.CONNECTION_RESET

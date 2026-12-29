@@ -2,11 +2,7 @@ package org.dsqrwym.localload.storage
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
-import kotlinx.serialization.json.JsonArray
-import kotlinx.serialization.json.JsonObject
-import kotlinx.serialization.json.decodeFromJsonElement
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
-import org.dsqrwym.localload.engine.config.EngineConstants
 import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpVersion
 import org.dsqrwym.localload.engine.metrics.DistributionStats
@@ -16,26 +12,18 @@ import org.dsqrwym.localload.engine.metrics.ReportExporter
 
 object HistoryJsonCodec {
     private const val SCHEMA_VERSION = 1
-    private const val DEFAULT_PRESET_CONCURRENCY = 32
-    private const val DEFAULT_PRESET_MAX_CONCURRENCY = EngineConstants.DEFAULT_CONCURRENCY
-    private const val DEFAULT_PRESET_TARGET_RPS = 100.0
-    private const val DEFAULT_PRESET_RAMP_START_RPS = 10.0
-    private const val DEFAULT_PRESET_RAMP_UP_SEC = 10L
-    private const val DEFAULT_PRESET_DURATION_SEC = 10L
-    private const val DEFAULT_PRESET_TOTAL_REQUESTS = 1_000L
 
     private val json = Json {
         prettyPrint = true
         ignoreUnknownKeys = true
         encodeDefaults = true
-        coerceInputValues = true
     }
 
     @Serializable
     private data class SettingsFileDto(
         val schemaVersion: Int = SCHEMA_VERSION,
-        val themeMode: String = AppThemeMode.SYSTEM.name,
-        val language: String = AppLanguage.SYSTEM.name,
+        val themeMode: String,
+        val language: String,
     )
 
     @Serializable
@@ -46,7 +34,7 @@ object HistoryJsonCodec {
 
     @Serializable
     private data class HistoryEntryDto(
-        val savedAtEpochMs: Long? = null,
+        val savedAtEpochMs: Long,
         val configSummary: String? = null,
         val report: LoadTestReportDto,
     )
@@ -61,7 +49,7 @@ object HistoryJsonCodec {
         val method: String,
         val httpVersionUsed: String,
         val engineName: String,
-        val coCorrected: Boolean = false,
+        val coCorrected: Boolean,
         val totalRequests: Long,
         val successCount: Long,
         val errorCount: Long,
@@ -73,8 +61,8 @@ object HistoryJsonCodec {
         val rps: DistributionDto,
         val wireBytesPerSec: DistributionDto? = null,
         val bodyBytesPerSec: DistributionDto,
-        val statusCounts: Map<String, Long> = emptyMap(),
-        val errorCounts: Map<String, Long> = emptyMap(),
+        val statusCounts: Map<String, Long>,
+        val errorCounts: Map<String, Long>,
         val histogramV2Base64: String,
     )
 
@@ -107,43 +95,53 @@ object HistoryJsonCodec {
     @Serializable
     private data class PresetsFileDto(
         val schemaVersion: Int = SCHEMA_VERSION,
-        val presets: List<PresetDto> = emptyList(),
+        val presets: List<PresetDto>,
     )
 
     @Serializable
     private data class PresetHeaderDto(
         val name: String,
-        val value: String = "",
+        val value: String,
+    )
+
+    @Serializable
+    private data class PresetStepDto(
+        val atSec: Long,
+        val rps: Double,
     )
 
     @Serializable
     private data class PresetDto(
         val id: String,
         val name: String,
+        val label: String,
         val url: String,
-        val method: String = HttpMethod.GET.name,
-        val headers: List<PresetHeaderDto> = emptyList(),
-        val bodyText: String = "",
-        val modeOption: String = "CLOSED_LOOP",
-        val concurrency: Int = DEFAULT_PRESET_CONCURRENCY,
-        val targetRps: Double = DEFAULT_PRESET_TARGET_RPS,
-        val rampStartRps: Double = DEFAULT_PRESET_RAMP_START_RPS,
-        val rampTargetRps: Double = DEFAULT_PRESET_TARGET_RPS,
-        val rampUpSec: Long = DEFAULT_PRESET_RAMP_UP_SEC,
-        val maxConcurrency: Int = DEFAULT_PRESET_MAX_CONCURRENCY,
-        val stopOption: String = "DURATION",
-        val durationSec: Long = DEFAULT_PRESET_DURATION_SEC,
-        val totalRequests: Long = DEFAULT_PRESET_TOTAL_REQUESTS,
-        val warmupSec: Long = 0L,
-        val httpVersion: String = HttpVersion.HTTP_1_1.name,
-        val keepAlive: Boolean = true,
-        val compression: Boolean = false,
-        val followRedirects: Boolean = false,
-        val allowInsecureTls: Boolean = false,
-        val pipeliningFactor: Int = 1,
-        val ioThreads: Int = 0,
-        val connectTimeoutMs: Long = EngineConstants.DEFAULT_CONNECT_TIMEOUT_MS,
-        val requestTimeoutMs: Long = EngineConstants.DEFAULT_REQUEST_TIMEOUT_MS,
+        val method: String,
+        val headers: List<PresetHeaderDto>,
+        val bodyText: String,
+        val modeOption: String,
+        val concurrency: Int,
+        val targetRps: Double,
+        val rampStartRps: Double,
+        val rampTargetRps: Double,
+        val rampUpSec: Long,
+        val steps: List<PresetStepDto>,
+        val maxConcurrency: Int,
+        val stopOption: String,
+        val durationSec: Long,
+        val totalRequests: Long,
+        val warmupSec: Long,
+        val httpVersion: String,
+        val keepAlive: Boolean,
+        val compression: Boolean,
+        val followRedirects: Boolean,
+        val allowInsecureTls: Boolean,
+        val pipeliningFactor: Int,
+        val ioThreads: Int,
+        val connectTimeoutMs: Long,
+        val requestTimeoutMs: Long,
+        val autoStopOnError: Boolean,
+        val maxErrorRatePct: Double,
     )
 
     fun encodeSettings(settings: AppSettings): String =
@@ -156,13 +154,14 @@ object HistoryJsonCodec {
 
     fun decodeSettings(raw: String): Result<AppSettings> = runCatching {
         val dto = json.decodeFromString<SettingsFileDto>(raw)
-        val theme = AppThemeMode.entries.firstOrNull { it.name == dto.themeMode } ?: AppThemeMode.SYSTEM
-        val language = AppLanguage.entries.firstOrNull { it.name == dto.language } ?: AppLanguage.SYSTEM
-        AppSettings(themeMode = theme, language = language)
+        AppSettings(
+            themeMode = AppThemeMode.valueOf(dto.themeMode),
+            language = AppLanguage.valueOf(dto.language),
+        )
     }
 
     fun encodeHistory(entries: List<HistoryEntry>): String =
-        json.encodeToString(HistoryFileDto(entries = entries.map(::toEntryDto)))
+        json.encodeToString(HistoryFileDto(entries = entries.map { it.toDto() }))
 
     fun encodeSingleReport(
         report: LoadTestReport,
@@ -180,58 +179,31 @@ object HistoryJsonCodec {
         )
 
     fun decodeHistory(raw: String): Result<List<HistoryEntry>> = runCatching {
-        when (val root = json.parseToJsonElement(raw)) {
-            is JsonObject -> {
-                val arr = root["entries"] as? JsonArray
-                arr?.map { element ->
-                    decodeEntryObject(element as? JsonObject ?: throw IllegalArgumentException("History entry must be an object"))
-                }
-                    ?: listOf(decodeEntryObject(root))
-            }
-            is JsonArray -> root.map { element ->
-                decodeEntryObject(element as? JsonObject ?: throw IllegalArgumentException("History entry must be an object"))
-            }
-            else -> throw IllegalArgumentException("Invalid history JSON root")
-        }
+        val dto = json.decodeFromString<HistoryFileDto>(raw)
+        dto.entries.map { it.toDomain() }
     }
 
     fun encodePresets(presets: List<RequestPreset>): String =
-        json.encodeToString(PresetsFileDto(presets = presets.map(::toPresetDto)))
+        json.encodeToString(PresetsFileDto(presets = presets.map { it.toDto() }))
 
     fun decodePresets(raw: String): Result<List<RequestPreset>> = runCatching {
         val dto = json.decodeFromString<PresetsFileDto>(raw)
-        dto.presets.map(::fromPresetDto)
+        dto.presets.map { it.toDomain() }
     }
 
-    private fun decodeEntryObject(obj: JsonObject): HistoryEntry {
-        val entryDto = obj["report"] as? JsonObject
-        val reportDto: LoadTestReportDto
-        val savedAt: Long
-        val configSummary: String?
-        if (entryDto != null) {
-            val wrapped = json.decodeFromJsonElement<HistoryEntryDto>(obj)
-            reportDto = wrapped.report
-            savedAt = wrapped.savedAtEpochMs ?: reportDto.startedAtEpochMs
-            configSummary = wrapped.configSummary
-        } else {
-            reportDto = json.decodeFromJsonElement<LoadTestReportDto>(obj)
-            savedAt = reportDto.startedAtEpochMs
-            configSummary = null
-        }
-
-        val statusMap = LinkedHashMap<Int, Long>()
+    private fun HistoryEntryDto.toDomain(): HistoryEntry {
+        val reportDto = report
+        val statusMap = LinkedHashMap<Int, Long>(reportDto.statusCounts.size)
         for ([k, v] in reportDto.statusCounts) {
-            val code = k.toIntOrNull() ?: continue
-            statusMap[code] = v
+            statusMap[k.toInt()] = v
         }
 
-        val errorMap = LinkedHashMap<RequestErrorKind, Long>()
+        val errorMap = LinkedHashMap<RequestErrorKind, Long>(reportDto.errorCounts.size)
         for ([k, v] in reportDto.errorCounts) {
-            val kind = RequestErrorKind.entries.firstOrNull { it.name == k } ?: continue
-            errorMap[kind] = v
+            errorMap[RequestErrorKind.valueOf(k)] = v
         }
 
-        val report = LoadTestReport(
+        val domainReport = LoadTestReport(
             id = reportDto.id,
             label = reportDto.label,
             startedAtEpochMs = reportDto.startedAtEpochMs,
@@ -260,29 +232,29 @@ object HistoryJsonCodec {
                 p99Ns = reportDto.latency.p99Ns,
                 p999Ns = reportDto.latency.p999Ns,
             ),
-            rps = fromDistributionDto(reportDto.rps),
-            wireBytesPerSec = reportDto.wireBytesPerSec?.let(::fromDistributionDto),
-            bodyBytesPerSec = fromDistributionDto(reportDto.bodyBytesPerSec),
+            rps = reportDto.rps.toDomain(),
+            wireBytesPerSec = reportDto.wireBytesPerSec?.toDomain(),
+            bodyBytesPerSec = reportDto.bodyBytesPerSec.toDomain(),
             statusCounts = statusMap,
             errorCounts = errorMap,
             histogramV2Base64 = reportDto.histogramV2Base64,
         )
 
         // Validate HdrHistogram V2 payload strictly on import so corrupted files fail explicitly.
-        ReportExporter.extractPercentileSeries(report)
+        ReportExporter.extractPercentileSeries(domainReport)
 
         return HistoryEntry(
-            report = report,
-            savedAtEpochMs = savedAt,
+            report = domainReport,
+            savedAtEpochMs = savedAtEpochMs,
             configSummary = configSummary,
         )
     }
 
-    private fun toEntryDto(entry: HistoryEntry): HistoryEntryDto {
-        val r = entry.report
+    private fun HistoryEntry.toDto(): HistoryEntryDto {
+        val r = report
         return HistoryEntryDto(
-            savedAtEpochMs = entry.savedAtEpochMs,
-            configSummary = entry.configSummary,
+            savedAtEpochMs = savedAtEpochMs,
+            configSummary = configSummary,
             report = LoadTestReportDto(
                 id = r.id,
                 label = r.label,
@@ -312,9 +284,9 @@ object HistoryJsonCodec {
                     p99Ns = r.latency.p99Ns,
                     p999Ns = r.latency.p999Ns,
                 ),
-                rps = toDistributionDto(r.rps),
-                wireBytesPerSec = r.wireBytesPerSec?.let(::toDistributionDto),
-                bodyBytesPerSec = toDistributionDto(r.bodyBytesPerSec),
+                rps = r.rps.toDto(),
+                wireBytesPerSec = r.wireBytesPerSec?.toDto(),
+                bodyBytesPerSec = r.bodyBytesPerSec.toDto(),
                 statusCounts = r.statusCounts.entries.associate { [k, v] -> k.toString() to v },
                 errorCounts = r.errorCounts.entries.associate { [k, v] -> k.name to v },
                 histogramV2Base64 = r.histogramV2Base64,
@@ -322,83 +294,91 @@ object HistoryJsonCodec {
         )
     }
 
-    private fun toDistributionDto(d: DistributionStats): DistributionDto = DistributionDto(
-        min = d.min,
-        max = d.max,
-        avg = d.avg,
-        stdev = d.stdev,
-        p01 = d.p01,
-        p02p5 = d.p02p5,
-        p50 = d.p50,
-        p97p5 = d.p97p5,
+    private fun DistributionStats.toDto(): DistributionDto = DistributionDto(
+        min = min,
+        max = max,
+        avg = avg,
+        stdev = stdev,
+        p01 = p01,
+        p02p5 = p02p5,
+        p50 = p50,
+        p97p5 = p97p5,
     )
 
-    private fun fromDistributionDto(d: DistributionDto): DistributionStats = DistributionStats(
-        min = d.min,
-        max = d.max,
-        avg = d.avg,
-        stdev = d.stdev,
-        p01 = d.p01,
-        p02p5 = d.p02p5,
-        p50 = d.p50,
-        p97p5 = d.p97p5,
+    private fun DistributionDto.toDomain(): DistributionStats = DistributionStats(
+        min = min,
+        max = max,
+        avg = avg,
+        stdev = stdev,
+        p01 = p01,
+        p02p5 = p02p5,
+        p50 = p50,
+        p97p5 = p97p5,
     )
 
-    private fun toPresetDto(p: RequestPreset): PresetDto = PresetDto(
-        id = p.id,
-        name = p.name,
-        url = p.url,
-        method = p.method.name,
-        headers = p.headers.map { [k, v] -> PresetHeaderDto(name = k, value = v) },
-        bodyText = p.bodyText,
-        modeOption = p.modeOption,
-        concurrency = p.concurrency,
-        targetRps = p.targetRps,
-        rampStartRps = p.rampStartRps,
-        rampTargetRps = p.rampTargetRps,
-        rampUpSec = p.rampUpSec,
-        maxConcurrency = p.maxConcurrency,
-        stopOption = p.stopOption,
-        durationSec = p.durationSec,
-        totalRequests = p.totalRequests,
-        warmupSec = p.warmupSec,
-        httpVersion = p.httpVersion.name,
-        keepAlive = p.keepAlive,
-        compression = p.compression,
-        followRedirects = p.followRedirects,
-        allowInsecureTls = p.allowInsecureTls,
-        pipeliningFactor = p.pipeliningFactor,
-        ioThreads = p.ioThreads,
-        connectTimeoutMs = p.connectTimeoutMs,
-        requestTimeoutMs = p.requestTimeoutMs,
+    private fun RequestPreset.toDto(): PresetDto = PresetDto(
+        id = id,
+        name = name,
+        label = label,
+        url = url,
+        method = method.name,
+        headers = headers.map { [k, v] -> PresetHeaderDto(name = k, value = v) },
+        bodyText = bodyText,
+        modeOption = modeOption,
+        concurrency = concurrency,
+        targetRps = targetRps,
+        rampStartRps = rampStartRps,
+        rampTargetRps = rampTargetRps,
+        rampUpSec = rampUpSec,
+        steps = steps.map { PresetStepDto(atSec = it.atSec, rps = it.rps) },
+        maxConcurrency = maxConcurrency,
+        stopOption = stopOption,
+        durationSec = durationSec,
+        totalRequests = totalRequests,
+        warmupSec = warmupSec,
+        httpVersion = httpVersion.name,
+        keepAlive = keepAlive,
+        compression = compression,
+        followRedirects = followRedirects,
+        allowInsecureTls = allowInsecureTls,
+        pipeliningFactor = pipeliningFactor,
+        ioThreads = ioThreads,
+        connectTimeoutMs = connectTimeoutMs,
+        requestTimeoutMs = requestTimeoutMs,
+        autoStopOnError = autoStopOnError,
+        maxErrorRatePct = maxErrorRatePct,
     )
 
-    private fun fromPresetDto(dto: PresetDto): RequestPreset = RequestPreset(
-        id = dto.id,
-        name = dto.name,
-        url = dto.url,
-        method = HttpMethod.entries.firstOrNull { it.name == dto.method } ?: HttpMethod.GET,
-        headers = dto.headers.map { it.name to it.value },
-        bodyText = dto.bodyText,
-        modeOption = dto.modeOption,
-        concurrency = dto.concurrency,
-        targetRps = dto.targetRps,
-        rampStartRps = dto.rampStartRps,
-        rampTargetRps = dto.rampTargetRps,
-        rampUpSec = dto.rampUpSec,
-        maxConcurrency = dto.maxConcurrency,
-        stopOption = dto.stopOption,
-        durationSec = dto.durationSec,
-        totalRequests = dto.totalRequests,
-        warmupSec = dto.warmupSec,
-        httpVersion = HttpVersion.entries.firstOrNull { it.name == dto.httpVersion } ?: HttpVersion.HTTP_1_1,
-        keepAlive = dto.keepAlive,
-        compression = dto.compression,
-        followRedirects = dto.followRedirects,
-        allowInsecureTls = dto.allowInsecureTls,
-        pipeliningFactor = dto.pipeliningFactor,
-        ioThreads = dto.ioThreads,
-        connectTimeoutMs = dto.connectTimeoutMs,
-        requestTimeoutMs = dto.requestTimeoutMs,
+    private fun PresetDto.toDomain(): RequestPreset = RequestPreset(
+        id = id,
+        name = name,
+        label = label,
+        url = url,
+        method = HttpMethod.valueOf(method),
+        headers = headers.map { it.name to it.value },
+        bodyText = bodyText,
+        modeOption = modeOption,
+        concurrency = concurrency,
+        targetRps = targetRps,
+        rampStartRps = rampStartRps,
+        rampTargetRps = rampTargetRps,
+        rampUpSec = rampUpSec,
+        steps = steps.map { PresetStep(atSec = it.atSec, rps = it.rps) },
+        maxConcurrency = maxConcurrency,
+        stopOption = stopOption,
+        durationSec = durationSec,
+        totalRequests = totalRequests,
+        warmupSec = warmupSec,
+        httpVersion = HttpVersion.valueOf(httpVersion),
+        keepAlive = keepAlive,
+        compression = compression,
+        followRedirects = followRedirects,
+        allowInsecureTls = allowInsecureTls,
+        pipeliningFactor = pipeliningFactor,
+        ioThreads = ioThreads,
+        connectTimeoutMs = connectTimeoutMs,
+        requestTimeoutMs = requestTimeoutMs,
+        autoStopOnError = autoStopOnError,
+        maxErrorRatePct = maxErrorRatePct,
     )
 }

@@ -216,27 +216,27 @@ internal object LoadTestFormMapper {
         return SpecBuildResult.Success(candidate)
     }
 
-    fun normalizeForm(form: LoadTestFormState): LoadTestFormState = form.copy(
-        concurrencyText = normalizeInt(form.concurrencyText, MIN_CONCURRENCY, MAX_CONCURRENCY, DEFAULT_CONCURRENCY),
-        maxConcurrencyText = normalizeInt(form.maxConcurrencyText, MIN_CONCURRENCY, MAX_CONCURRENCY, DEFAULT_MAX_CONCURRENCY),
-        targetRpsText = normalizeDecimal(form.targetRpsText, MIN_POSITIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
-        rampStartRpsText = normalizeDecimal(form.rampStartRpsText, MIN_NON_NEGATIVE_RPS, MAX_RPS, DEFAULT_RAMP_START_RPS),
-        rampTargetRpsText = normalizeDecimal(form.rampTargetRpsText, MIN_POSITIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
-        rampUpSecText = normalizeLong(form.rampUpSecText, MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_RAMP_UP_SEC),
-        steps = form.steps.map { step ->
+    fun LoadTestFormState.normalizeBounds(): LoadTestFormState = copy(
+        concurrencyText = normalizeInt(concurrencyText, MIN_CONCURRENCY, MAX_CONCURRENCY, DEFAULT_CONCURRENCY),
+        maxConcurrencyText = normalizeInt(maxConcurrencyText, MIN_CONCURRENCY, MAX_CONCURRENCY, DEFAULT_MAX_CONCURRENCY),
+        targetRpsText = normalizeDecimal(targetRpsText, MIN_POSITIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
+        rampStartRpsText = normalizeDecimal(rampStartRpsText, MIN_NON_NEGATIVE_RPS, MAX_RPS, DEFAULT_RAMP_START_RPS),
+        rampTargetRpsText = normalizeDecimal(rampTargetRpsText, MIN_POSITIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
+        rampUpSecText = normalizeLong(rampUpSecText, MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_RAMP_UP_SEC),
+        steps = steps.map { step ->
             step.copy(
                 atSec = normalizeLong(step.atSec, MIN_STEP_AT_SEC, MAX_STEP_AT_SEC, 0L),
                 rps = normalizeDecimal(step.rps, MIN_NON_NEGATIVE_RPS, MAX_RPS, DEFAULT_TARGET_RPS),
             )
         },
-        durationSecText = normalizeLong(form.durationSecText, MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_DURATION_SEC),
-        totalRequestsText = normalizeLong(form.totalRequestsText, MIN_TOTAL_REQUESTS, MAX_TOTAL_REQUESTS, DEFAULT_TOTAL_REQUESTS),
-        warmupSecText = normalizeLong(form.warmupSecText, MIN_WARMUP_SEC, MAX_WARMUP_SEC, 0L),
-        pipeliningText = normalizeInt(form.pipeliningText, MIN_PIPELINING, MAX_PIPELINING, 1),
-        ioThreadsText = normalizeInt(form.ioThreadsText, MIN_IO_THREADS, MAX_IO_THREADS, DEFAULT_IO_THREADS),
-        connectTimeoutMsText = normalizeLong(form.connectTimeoutMsText, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS),
-        requestTimeoutMsText = normalizeLong(form.requestTimeoutMsText, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS),
-        maxErrorRatePctText = normalizeDecimal(form.maxErrorRatePctText, MIN_ERROR_RATE_PCT, MAX_ERROR_RATE_PCT, DEFAULT_MAX_ERROR_RATE_PCT),
+        durationSecText = normalizeLong(durationSecText, MIN_DURATION_SEC, MAX_DURATION_SEC, DEFAULT_DURATION_SEC),
+        totalRequestsText = normalizeLong(totalRequestsText, MIN_TOTAL_REQUESTS, MAX_TOTAL_REQUESTS, DEFAULT_TOTAL_REQUESTS),
+        warmupSecText = normalizeLong(warmupSecText, MIN_WARMUP_SEC, MAX_WARMUP_SEC, 0L),
+        pipeliningText = normalizeInt(pipeliningText, MIN_PIPELINING, MAX_PIPELINING, 1),
+        ioThreadsText = normalizeInt(ioThreadsText, MIN_IO_THREADS, MAX_IO_THREADS, DEFAULT_IO_THREADS),
+        connectTimeoutMsText = normalizeLong(connectTimeoutMsText, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_CONNECT_TIMEOUT_MS),
+        requestTimeoutMsText = normalizeLong(requestTimeoutMsText, MIN_TIMEOUT_MS, MAX_TIMEOUT_MS, DEFAULT_REQUEST_TIMEOUT_MS),
+        maxErrorRatePctText = normalizeDecimal(maxErrorRatePctText, MIN_ERROR_RATE_PCT, MAX_ERROR_RATE_PCT, DEFAULT_MAX_ERROR_RATE_PCT),
     )
 
     fun sanitizeIntInput(raw: String, min: Int, max: Int): String {
@@ -267,38 +267,38 @@ internal object LoadTestFormMapper {
             }
         }
         if (cleaned.isEmpty() || cleaned == ".") return cleaned
-        val parsed = cleaned.toDoubleOrNull() ?: return formatCleanBound(max)
-        if (!parsed.isFinite() || parsed > max) return formatCleanBound(max)
-        if (!cleaned.contains('.') && min >= 1.0 && parsed < min) return formatCleanBound(min)
+        val parsed = cleaned.toDoubleOrNull() ?: return max.formatCleanBound()
+        if (!parsed.isFinite() || parsed > max) return max.formatCleanBound()
+        if (!cleaned.contains('.') && min >= 1.0 && parsed < min) return min.formatCleanBound()
         return cleaned
     }
 
-    fun formatConfigSummary(spec: LoadTestSpec): String = buildString {
-        when (val mode = spec.mode) {
-            is LoadMode.ClosedLoop -> append("Closed c=${mode.concurrency}")
-            is LoadMode.OpenLoop -> when (val rate = mode.rate) {
-                is RateSpec.Constant -> append("Open ${formatCleanBound(rate.rps)} RPS (max c=${mode.maxConcurrency})")
-                is RateSpec.Ramp -> append("Ramp ${formatCleanBound(rate.startRps)}→${formatCleanBound(rate.targetRps)} RPS (max c=${mode.maxConcurrency})")
-                is RateSpec.Step -> append("Step ${rate.steps.size}x (max c=${mode.maxConcurrency})")
-                is RateSpec.Composite -> append("Composite (max c=${mode.maxConcurrency})")
+    fun LoadTestSpec.formatConfigSummary(): String = buildString {
+        when (val currentMode = mode) {
+            is LoadMode.ClosedLoop -> append("Closed c=${currentMode.concurrency}")
+            is LoadMode.OpenLoop -> when (val rate = currentMode.rate) {
+                is RateSpec.Constant -> append("Open ${rate.rps.formatCleanBound()} RPS (max c=${currentMode.maxConcurrency})")
+                is RateSpec.Ramp -> append("Ramp ${rate.startRps.formatCleanBound()}→${rate.targetRps.formatCleanBound()} RPS (max c=${currentMode.maxConcurrency})")
+                is RateSpec.Step -> append("Step ${rate.steps.size}x (max c=${currentMode.maxConcurrency})")
+                is RateSpec.Composite -> append("Composite (max c=${currentMode.maxConcurrency})")
             }
         }
-        if (spec.http.version == HttpVersion.HTTP_2) {
+        if (http.version == HttpVersion.HTTP_2) {
             append(" • HTTP/2")
         }
-        if (spec.http.pipeliningFactor > 1) {
-            val factorPrefix = if (spec.http.version == HttpVersion.HTTP_2) "s" else "p"
-            append(" • $factorPrefix=${spec.http.pipeliningFactor}")
+        if (http.pipeliningFactor > 1) {
+            val factorPrefix = if (http.version == HttpVersion.HTTP_2) "s" else "p"
+            append(" • $factorPrefix=${http.pipeliningFactor}")
         }
-        if (spec.http.ioThreads > 0) {
-            append(" • io=${spec.http.ioThreads}")
+        if (http.ioThreads > 0) {
+            append(" • io=${http.ioThreads}")
         }
-        when (val stop = spec.stopCondition) {
+        when (val stop = stopCondition) {
             is StopCondition.Duration -> append(" • ${stop.durationMs / 1_000L}s")
             is StopCondition.TotalRequests -> append(" • ${stop.count} req")
         }
-        if (spec.warmupMs > 0L) {
-            append(" • w=${spec.warmupMs / 1_000L}s")
+        if (warmupMs > 0L) {
+            append(" • w=${warmupMs / 1_000L}s")
         }
     }
 
@@ -313,13 +313,13 @@ internal object LoadTestFormMapper {
     }
 
     private fun normalizeDecimal(raw: String, min: Double, max: Double, defaultValue: Double): String {
-        val parsed = raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return formatCleanBound(defaultValue)
-        return formatCleanBound(parsed.coerceIn(min, max))
+        val parsed = raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return defaultValue.formatCleanBound()
+        return parsed.coerceIn(min, max).formatCleanBound()
     }
 
-    private fun formatCleanBound(value: Double): String {
-        val asLong = value.toLong()
-        return if (value == asLong.toDouble()) asLong.toString() else value.toString()
+    internal fun Double.formatCleanBound(): String {
+        val asLong = toLong()
+        return if (this == asLong.toDouble()) asLong.toString() else toString()
     }
 }
 

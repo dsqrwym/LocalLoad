@@ -1,7 +1,7 @@
 package org.dsqrwym.localload.engine
 
 import org.dsqrwym.localload.engine.config.RateSpec
-import org.dsqrwym.localload.engine.rate.expectedIntervalNsForRps
+import org.dsqrwym.localload.engine.rate.toExpectedIntervalNs
 import org.dsqrwym.localload.engine.rate.toSchedule
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -56,8 +56,8 @@ class RateScheduleTest {
 
     @Test
     fun expectedIntervalNsComputesFromRps() {
-        assertEquals(1_000_000L, expectedIntervalNsForRps(1_000.0))
-        assertEquals(10_000_000L, expectedIntervalNsForRps(100.0))
-        assertEquals(0L, expectedIntervalNsForRps(0.0))
+        assertEquals(1_000_000L, 1_000.0.toExpectedIntervalNs())
+        assertEquals(10_000_000L, 100.0.toExpectedIntervalNs())
+        assertEquals(0L, 0.0.toExpectedIntervalNs())
     }
 }

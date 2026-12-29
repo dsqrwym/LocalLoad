@@ -11,6 +11,7 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.input.pointer.PointerEventType
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.Text
@@ -28,6 +29,8 @@ import org.dsqrwym.localload.engine.metrics.PercentilePoint
 import org.dsqrwym.localload.format.HumanFormatter
 import org.dsqrwym.localload.shared.resources.Res
 import org.dsqrwym.localload.shared.resources.chart_waiting
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
+import org.dsqrwym.localload.ui.preview.PreviewFixtures
 import org.dsqrwym.localload.ui.theme.ChartColors
 import org.dsqrwym.localload.viewmodel.LiveChartPoint
 import org.jetbrains.compose.resources.stringResource
@@ -407,4 +410,25 @@ private fun findNearestPoint(
         }
     }
     return best
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun RealtimeChartsPreview() {
+    LocalLoadPreviewSurface {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            LiveRpsChartCard(
+                title = "Live RPS",
+                points = PreviewFixtures.sampleChartPoints,
+            )
+            LiveLatencyChartCard(
+                title = "Live Latency (P50 / P95 / P99)",
+                points = PreviewFixtures.sampleChartPoints,
+            )
+        }
+    }
 }

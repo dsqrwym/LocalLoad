@@ -192,7 +192,7 @@ internal class NettyConnectionSlot(
 
             if (!future.isSuccess) {
                 val cause = future.cause() ?: IllegalStateException("Connect failed")
-                val errorKind = mapNettyError(cause)
+                val errorKind = cause.toNettyErrorKind()
                 val latencyNs = System.nanoTime() - connectStartNs
                 val hadPendingOpenLoop = pendingOpenLoopDispatch
                 val pendingWarmup = pendingStartedDuringWarmup
@@ -297,7 +297,7 @@ internal class NettyConnectionSlot(
             }
             currentStatusCode = msg.status().code()
             currentBytesRead = 0L
-            currentLocation = if (followRedirects && isHttpRedirectStatus(currentStatusCode)) {
+            currentLocation = if (followRedirects && currentStatusCode.isHttpRedirectStatus()) {
                 msg.headers().get(HttpHeaderNames.LOCATION)
             } else {
                 null
@@ -414,7 +414,7 @@ internal class NettyConnectionSlot(
 
     private fun onException(ctx: ChannelHandlerContext, cause: Throwable) {
         if (inFlightCount > 0 && !shuttingDown && !stopSignal.isStopped) {
-            failInFlight(mapNettyError(cause))
+            failInFlight(cause.toNettyErrorKind())
         }
         ctx.close()
     }
@@ -556,7 +556,7 @@ internal class NettyConnectionSlot(
         override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
             if (evt is SslHandshakeCompletionEvent && !evt.isSuccess) {
                 if (inFlightCount > 0 && !shuttingDown && !stopSignal.isStopped) {
-                    failInFlight(mapNettyError(evt.cause()))
+                    failInFlight(evt.cause().toNettyErrorKind())
                 }
                 ctx.close()
                 return

@@ -1,10 +1,10 @@
 package org.dsqrwym.localload.ui.components
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.*
@@ -13,6 +13,7 @@ import io.github.composefluent.icons.regular.*
 import org.dsqrwym.localload.shared.resources.*
 import org.dsqrwym.localload.storage.AppLanguage
 import org.dsqrwym.localload.storage.AppThemeMode
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
 import org.dsqrwym.localload.viewmodel.AppTab
 import org.jetbrains.compose.resources.stringResource
 
@@ -26,11 +27,12 @@ fun TopCommandBar(
     onSelectTab: (AppTab) -> Unit,
     onThemeChange: (AppThemeMode) -> Unit,
     onLanguageChange: (AppLanguage) -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     Column(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .background(FluentTheme.colors.background.layer.default)
+            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal)),
     ) {
         if (compact) {
             Column(
@@ -270,5 +272,23 @@ private fun NavigationTabs(
             Spacer(Modifier.width(6.dp))
             Text(stringResource(Res.string.tab_compare))
         }
+    }
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun TopCommandBarPreview() {
+    LocalLoadPreviewSurface {
+        TopCommandBar(
+            selectedTab = AppTab.RUNNER,
+            engineName = "Netty 4",
+            themeMode = AppThemeMode.DARK,
+            language = AppLanguage.EN,
+            compact = false,
+            onSelectTab = {},
+            onThemeChange = {},
+            onLanguageChange = {},
+        )
     }
 }

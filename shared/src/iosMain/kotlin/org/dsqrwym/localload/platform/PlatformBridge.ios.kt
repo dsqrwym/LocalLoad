@@ -20,7 +20,7 @@ private class IosPlatformBridge : PlatformBridge {
     override val supportsNativeFileDialogs: Boolean = false
 
     override suspend fun readStorageFile(fileName: String): Result<String?> = runCatching {
-        val path = "$storageDirPath/${sanitizeStorageFileName(fileName)}"
+        val path = "$storageDirPath/${fileName.sanitizeStorageFileName()}"
         if (!NSFileManager.defaultManager.fileExistsAtPath(path)) return@runCatching null
         NSString.stringWithContentsOfFile(path, NSUTF8StringEncoding, null)
     }
@@ -36,7 +36,7 @@ private class IosPlatformBridge : PlatformBridge {
                 error = null,
             )
         }
-        val path = "$storageDirPath/${sanitizeStorageFileName(fileName)}"
+        val path = "$storageDirPath/${fileName.sanitizeStorageFileName()}"
         val nsString = NSString.create(string = content)
         val ok = nsString.writeToFile(path, atomically = true, encoding = NSUTF8StringEncoding, error = null)
         check(ok) { "Failed to write file: $path" }

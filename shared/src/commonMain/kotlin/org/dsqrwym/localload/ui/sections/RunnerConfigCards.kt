@@ -16,6 +16,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import io.github.composefluent.FluentTheme
 import io.github.composefluent.component.AccentButton
@@ -34,6 +35,7 @@ import io.github.composefluent.component.TextField
 import io.github.composefluent.icons.Icons
 import io.github.composefluent.icons.regular.Add
 import io.github.composefluent.icons.regular.Bookmark
+import io.github.composefluent.icons.regular.Braces
 import io.github.composefluent.icons.regular.Delete
 import io.github.composefluent.icons.regular.Options
 import io.github.composefluent.icons.regular.Play
@@ -42,14 +44,20 @@ import io.github.composefluent.surface.Card
 import org.dsqrwym.localload.engine.capabilities.EngineCapabilities
 import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpVersion
+import org.dsqrwym.localload.format.JsonBodyFormatter.expectsJsonBody
+import org.dsqrwym.localload.format.JsonBodyFormatter.validateJsonBody
+import org.dsqrwym.localload.format.JsonBodyValidation
 import org.dsqrwym.localload.shared.resources.Res
 import org.dsqrwym.localload.shared.resources.action_add_header
 import org.dsqrwym.localload.shared.resources.action_add_step
 import org.dsqrwym.localload.shared.resources.action_apply
 import org.dsqrwym.localload.shared.resources.action_delete
+import org.dsqrwym.localload.shared.resources.action_format_json
 import org.dsqrwym.localload.shared.resources.action_save_preset
 import org.dsqrwym.localload.shared.resources.action_start
 import org.dsqrwym.localload.shared.resources.action_stop
+import org.dsqrwym.localload.shared.resources.action_update_preset
+import org.dsqrwym.localload.shared.resources.err_invalid_json
 import org.dsqrwym.localload.shared.resources.field_auto_stop_error
 import org.dsqrwym.localload.shared.resources.field_body
 import org.dsqrwym.localload.shared.resources.field_body_placeholder
@@ -91,6 +99,7 @@ import org.dsqrwym.localload.shared.resources.field_url_placeholder
 import org.dsqrwym.localload.shared.resources.field_warmup_sec
 import org.dsqrwym.localload.shared.resources.hint_h2_redirects_unsupported
 import org.dsqrwym.localload.shared.resources.hint_header_count
+import org.dsqrwym.localload.shared.resources.hint_json_valid
 import org.dsqrwym.localload.shared.resources.hint_no_presets
 import org.dsqrwym.localload.shared.resources.limitation_title
 import org.dsqrwym.localload.shared.resources.mode_closed_loop
@@ -110,6 +119,7 @@ import org.dsqrwym.localload.shared.resources.tooltip_concurrency
 import org.dsqrwym.localload.shared.resources.tooltip_connect_timeout_ms
 import org.dsqrwym.localload.shared.resources.tooltip_duration_sec
 import org.dsqrwym.localload.shared.resources.tooltip_follow_redirects
+import org.dsqrwym.localload.shared.resources.tooltip_format_json
 import org.dsqrwym.localload.shared.resources.tooltip_http_version
 import org.dsqrwym.localload.shared.resources.tooltip_insecure_tls
 import org.dsqrwym.localload.shared.resources.tooltip_io_threads
@@ -132,12 +142,15 @@ import org.dsqrwym.localload.shared.resources.tooltip_step_rps
 import org.dsqrwym.localload.shared.resources.tooltip_stop
 import org.dsqrwym.localload.shared.resources.tooltip_target_rps
 import org.dsqrwym.localload.shared.resources.tooltip_total_requests
+import org.dsqrwym.localload.shared.resources.tooltip_update_preset
 import org.dsqrwym.localload.shared.resources.tooltip_warmup
 import org.dsqrwym.localload.storage.RequestPreset
 import org.dsqrwym.localload.ui.components.FluentTooltip
 import org.dsqrwym.localload.ui.components.InfoTipIcon
-import org.dsqrwym.localload.ui.components.httpVersionLabel
-import org.dsqrwym.localload.ui.components.limitationText
+import org.dsqrwym.localload.ui.components.displayLabel
+import org.dsqrwym.localload.ui.components.displayText
+import org.dsqrwym.localload.ui.preview.LocalLoadPreviewSurface
+import org.dsqrwym.localload.ui.preview.PreviewFixtures
 import org.dsqrwym.localload.viewmodel.LoadModeOption
 import org.dsqrwym.localload.viewmodel.LoadTestFormState
 import org.dsqrwym.localload.viewmodel.StopConditionOption
@@ -150,11 +163,15 @@ internal fun ConfigColumn(
     capabilities: EngineCapabilities,
     isRunning: Boolean,
     presets: List<RequestPreset>,
+    selectedPresetId: String?,
     callbacks: RunnerCallbacks,
 ) {
     var httpExpanded by remember { mutableStateOf(false) }
     var presetsExpanded by remember { mutableStateOf(false) }
-    var selectedPresetIdx by remember(presets) { mutableStateOf(if (presets.isNotEmpty()) 0 else null) }
+    val selectedPresetIdx = presets.indexOfFirst { it.id == selectedPresetId }
+        .takeIf { it >= 0 }
+        ?: if (presets.isNotEmpty()) 0 else null
+    val selectedPreset = selectedPresetIdx?.let { presets.getOrNull(it) }
     val showBodyEditor = form.method.supportsRequestBody()
 
     if (capabilities.limitations.isNotEmpty()) {
@@ -164,7 +181,7 @@ internal fun ConfigColumn(
                 Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                     for (lim in capabilities.limitations) {
                         Text(
-                            text = "• ${limitationText(lim)}",
+                            text = "• ${lim.displayText()}",
                             style = FluentTheme.typography.caption,
                         )
                     }
@@ -324,16 +341,56 @@ internal fun ConfigColumn(
             }
             // Hide Request Body completely for GET / HEAD / OPTIONS instead of showing a disabled box.
             if (showBodyEditor) {
+                val expectsJson = remember(form.headers) { form.headers.expectsJsonBody() }
+                val jsonValidation = remember(form.bodyText) { form.bodyText.validateJsonBody() }
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            text = stringResource(Res.string.field_body),
+                            style = FluentTheme.typography.body,
+                        )
+                        if (expectsJson && jsonValidation is JsonBodyValidation.Valid) {
+                            Text(
+                                text = "• ${stringResource(Res.string.hint_json_valid)}",
+                                style = FluentTheme.typography.caption,
+                                color = FluentTheme.colors.system.success,
+                            )
+                        }
+                    }
+                    FluentTooltip(text = stringResource(Res.string.tooltip_format_json)) {
+                        SubtleButton(
+                            onClick = callbacks.onFormatBodyJson,
+                            disabled = isRunning || jsonValidation !is JsonBodyValidation.Valid,
+                        ) {
+                            Icon(Icons.Regular.Braces, contentDescription = null, modifier = Modifier.size(14.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text(stringResource(Res.string.action_format_json))
+                        }
+                    }
+                }
                 TextField(
                     value = form.bodyText,
                     onValueChange = callbacks.onBodyChange,
                     enabled = !isRunning,
                     singleLine = false,
                     maxLines = 6,
-                    header = { Text(stringResource(Res.string.field_body)) },
                     placeholder = { Text(stringResource(Res.string.field_body_placeholder)) },
                     modifier = Modifier.fillMaxWidth(),
                 )
+                if (expectsJson && jsonValidation is JsonBodyValidation.Invalid) {
+                    Text(
+                        text = stringResource(Res.string.err_invalid_json, jsonValidation.detail),
+                        style = FluentTheme.typography.caption,
+                        color = FluentTheme.colors.system.critical,
+                    )
+                }
             }
         }
     }
@@ -647,7 +704,7 @@ internal fun ConfigColumn(
                 onSelectionChange = { _, version -> callbacks.onHttpVersionChange(version) },
                 modifier = Modifier.fillMaxWidth(),
             ) { _, version ->
-                Text(httpVersionLabel(version), maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(version.displayLabel(), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
             if (!capabilities.supportsHttpVersionSelection) {
                 UnsupportedHint()
@@ -817,12 +874,16 @@ internal fun ConfigColumn(
                 TextField(
                     value = form.presetNameText,
                     onValueChange = callbacks.onPresetNameChange,
+                    enabled = !isRunning,
                     singleLine = true,
                     header = { Text(stringResource(Res.string.field_preset_name)) },
                     placeholder = { Text(stringResource(Res.string.field_preset_name_placeholder)) },
                     modifier = Modifier.weight(1f),
                 )
-                Button(onClick = callbacks.onSavePreset) {
+                Button(
+                    onClick = callbacks.onSavePreset,
+                    disabled = isRunning || (form.presetNameText.isBlank() && form.label.isBlank() && form.url.isBlank()),
+                ) {
                     Text(stringResource(Res.string.action_save_preset))
                 }
             }
@@ -835,29 +896,57 @@ internal fun ConfigColumn(
             } else {
                 ComboBox(
                     items = presets,
-                    selected = selectedPresetIdx?.coerceIn(0, presets.lastIndex),
+                    selected = selectedPresetIdx,
                     header = { Text(stringResource(Res.string.field_select_preset)) },
-                    onSelectionChange = { idx, _ -> selectedPresetIdx = idx },
+                    onSelectionChange = { _, preset -> callbacks.onSelectPreset(preset.id) },
                     modifier = Modifier.fillMaxWidth(),
                 ) { _, preset ->
                     Text(preset.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    val chosen = selectedPresetIdx?.let { presets.getOrNull(it) }
                     Button(
-                        onClick = { chosen?.let { callbacks.onApplyPreset(it.id) } },
-                        disabled = isRunning || chosen == null,
+                        onClick = { selectedPreset?.let { callbacks.onApplyPreset(it.id) } },
+                        disabled = isRunning || selectedPreset == null,
                     ) {
                         Text(stringResource(Res.string.action_apply))
                     }
+                    FluentTooltip(text = stringResource(Res.string.tooltip_update_preset)) {
+                        Button(
+                            onClick = { selectedPreset?.let { callbacks.onUpdatePreset(it.id) } },
+                            disabled = isRunning || selectedPreset == null,
+                        ) {
+                            Text(stringResource(Res.string.action_update_preset))
+                        }
+                    }
                     SubtleButton(
-                        onClick = { chosen?.let { callbacks.onDeletePreset(it.id) } },
-                        disabled = chosen == null,
+                        onClick = { selectedPreset?.let { callbacks.onDeletePreset(it.id) } },
+                        disabled = selectedPreset == null,
                     ) {
                         Text(stringResource(Res.string.action_delete))
                     }
                 }
             }
+        }
+    }
+}
+
+@Suppress("unused")
+@Preview
+@Composable
+private fun RunnerConfigCardsPreview() {
+    LocalLoadPreviewSurface {
+        Column(
+            modifier = Modifier.padding(16.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            ConfigColumn(
+                form = PreviewFixtures.sampleForm,
+                capabilities = PreviewFixtures.sampleCapabilities,
+                isRunning = false,
+                presets = PreviewFixtures.samplePresets,
+                selectedPresetId = PreviewFixtures.samplePresets.first().id,
+                callbacks = PreviewFixtures.sampleCallbacks,
+            )
         }
     }
 }

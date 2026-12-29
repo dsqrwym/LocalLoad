@@ -19,7 +19,7 @@ private class JvmPlatformBridge : PlatformBridge {
 
     override suspend fun readStorageFile(fileName: String): Result<String?> = withContext(Dispatchers.IO) {
         runCatching {
-            val file = File(storageDir, sanitizeStorageFileName(fileName))
+            val file = File(storageDir, fileName.sanitizeStorageFileName())
             if (!file.exists()) null else file.readText(Charsets.UTF_8)
         }
     }
@@ -27,7 +27,7 @@ private class JvmPlatformBridge : PlatformBridge {
     override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> = withContext(Dispatchers.IO) {
         runCatching {
             if (!storageDir.exists()) storageDir.mkdirs()
-            val safeName = sanitizeStorageFileName(fileName)
+            val safeName = fileName.sanitizeStorageFileName()
             val target = File(storageDir, safeName)
             val tmp = File(storageDir, "$safeName.tmp")
             tmp.writeText(content, Charsets.UTF_8)

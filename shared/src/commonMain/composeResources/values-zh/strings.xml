@@ -62,10 +62,10 @@
     <string name="tooltip_mode_step">按时间阶梯切换目标 RPS，用于验证服务扩容与拐点。</string>
     <string name="tooltip_concurrency">活跃并发连接数（自动限制在 1–100000）。建议从 10–100 开始压测（autocannon 默认 10），逐步上调观察延迟拐点。</string>
     <string name="tooltip_max_concurrency">开放环模式下的最大在途并发上限（1–100000）。需足够大以在延迟波动时维持目标 RPS，避免过小导致限速。</string>
-    <string name="tooltip_target_rps">目标每秒请求数（0.1–10000000）。</string>
+    <string name="tooltip_target_rps">目标每秒请求数（0.1–1000000）。</string>
     <string name="tooltip_ramp_up_sec">从起始 RPS 线性爬坡到目标 RPS 的时长（1–86400 秒）。</string>
     <string name="tooltip_step_at_sec">该阶梯目标 RPS 开始生效的时间点（0–86400 秒）。</string>
-    <string name="tooltip_step_rps">到达该阶梯时间点后切换的目标 RPS（0–10000000）。</string>
+    <string name="tooltip_step_rps">到达该阶梯时间点后切换的目标 RPS（0–1000000）。</string>
     <string name="tooltip_duration_sec">预热结束后的正式压测时长（1–86400 秒；autocannon 默认 10 秒）。</string>
     <string name="tooltip_total_requests">停止前发送的正式请求总数（1–100000000），不含预热请求。</string>
     <string name="tooltip_warmup">开始统计前用于预热连接、TLS 与服务端 JIT 的时长（0–3600 秒）。稳态基准建议 2–5 秒，0 表示跳过预热。</string>

@@ -5,6 +5,8 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import org.dsqrwym.localload.engine.capabilities.EngineCapabilities
 import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpVersion
@@ -42,6 +44,10 @@ class LoadTestViewModel(
     private var stateCollectorJob: Job? = null
     private var metricsCollectorJob: Job? = null
     private var bannerDismissJob: Job? = null
+    private val historyMutex = Mutex()
+    private val presetsMutex = Mutex()
+    private val settingsMutex = Mutex()
+    private var userModifiedSettings: Boolean = false
     private var isBannerAutoDismissPaused: Boolean = false
     private var nextBannerId: Long = 1L
     private var nextRowId: Long = 100L
@@ -52,50 +58,58 @@ class LoadTestViewModel(
 
     private fun loadInitialData() {
         scope.launch {
-            settingsStore.loadSettings().onSuccess { (val themeMode, val language) ->
-                _uiState.update {
-                    it.copy(
-                        themeMode = themeMode,
-                        language = language,
-                    )
+            settingsMutex.withLock {
+                settingsStore.loadSettings().onSuccess { (val themeMode, val language) ->
+                    if (!userModifiedSettings) {
+                        _uiState.update {
+                            it.copy(
+                                themeMode = themeMode,
+                                language = language,
+                            )
+                        }
+                    }
                 }
             }
-            historyStore.loadHistory()
-                .onSuccess { entries ->
-                    _uiState.update { state ->
-                        val active = state.activeReport ?: entries.firstOrNull()?.report
-                        val activeSummary = state.activeConfigSummary
-                            ?: entries.firstOrNull { it.report.id == active?.id }?.configSummary
-                        val compareCurrent = state.compareCurrentReportId ?: entries.firstOrNull()?.report?.id
-                        val baseline = state.baselineReportId ?: entries.getOrNull(1)?.report?.id
-                        state.copy(
-                            history = entries,
-                            activeReport = active,
-                            activeConfigSummary = activeSummary,
-                            compareCurrentReportId = compareCurrent,
-                            baselineReportId = baseline,
-                            activeDiff = computeDiff(entries, baseline, compareCurrent),
-                        )
+            historyMutex.withLock {
+                historyStore.loadHistory()
+                    .onSuccess { entries ->
+                        _uiState.update { state ->
+                            val active = state.activeReport ?: entries.firstOrNull()?.report
+                            val activeSummary = state.activeConfigSummary
+                                ?: entries.firstOrNull { it.report.id == active?.id }?.configSummary
+                            val compareCurrent = state.compareCurrentReportId ?: entries.firstOrNull()?.report?.id
+                            val baseline = state.baselineReportId ?: entries.getOrNull(1)?.report?.id
+                            state.copy(
+                                history = entries,
+                                activeReport = active,
+                                activeConfigSummary = activeSummary,
+                                compareCurrentReportId = compareCurrent,
+                                baselineReportId = baseline,
+                                activeDiff = computeDiff(entries, baseline, compareCurrent),
+                            )
+                        }
                     }
-                }
-                .onFailure { err ->
-                    postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
-                }
-            historyStore.loadPresets()
-                .onSuccess { presets ->
-                    _uiState.update { state ->
-                        val nextSelected = state.selectedPresetId
-                            ?.takeIf { id -> presets.any { it.id == id } }
-                            ?: presets.firstOrNull()?.id
-                        state.copy(
-                            presets = presets,
-                            selectedPresetId = nextSelected,
-                        )
+                    .onFailure { err ->
+                        postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
                     }
-                }
-                .onFailure { err ->
-                    postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
-                }
+            }
+            presetsMutex.withLock {
+                historyStore.loadPresets()
+                    .onSuccess { presets ->
+                        _uiState.update { state ->
+                            val nextSelected = state.selectedPresetId
+                                ?.takeIf { id -> presets.any { it.id == id } }
+                                ?: presets.firstOrNull()?.id
+                            state.copy(
+                                presets = presets,
+                                selectedPresetId = nextSelected,
+                            )
+                        }
+                    }
+                    .onFailure { err ->
+                        postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
+                    }
+            }
         }
     }
 
@@ -121,18 +135,24 @@ class LoadTestViewModel(
     }
 
     fun setThemeMode(mode: AppThemeMode) {
+        userModifiedSettings = true
         _uiState.update { it.copy(themeMode = mode) }
-        val lang = _uiState.value.language
         scope.launch {
-            settingsStore.saveSettings(AppSettings(themeMode = mode, language = lang))
+            settingsMutex.withLock {
+                val current = _uiState.value
+                settingsStore.saveSettings(AppSettings(themeMode = current.themeMode, language = current.language))
+            }
         }
     }
 
     fun setLanguage(language: AppLanguage) {
+        userModifiedSettings = true
         _uiState.update { it.copy(language = language) }
-        val mode = _uiState.value.themeMode
         scope.launch {
-            settingsStore.saveSettings(AppSettings(themeMode = mode, language = language))
+            settingsMutex.withLock {
+                val current = _uiState.value
+                settingsStore.saveSettings(AppSettings(themeMode = current.themeMode, language = current.language))
+            }
         }
     }
 
@@ -409,9 +429,11 @@ class LoadTestViewModel(
             )
         }
         scope.launch {
-            historyStore.savePresets(updated)
-                .onSuccess { postBanner(BannerSeverity.SUCCESS, BannerMessageKey.PRESET_SAVED) }
-                .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
+            presetsMutex.withLock {
+                historyStore.savePresets(_uiState.value.presets)
+                    .onSuccess { postBanner(BannerSeverity.SUCCESS, BannerMessageKey.PRESET_SAVED) }
+                    .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
+            }
         }
     }
 
@@ -441,9 +463,11 @@ class LoadTestViewModel(
             )
         }
         scope.launch {
-            historyStore.savePresets(updated)
-                .onSuccess { postBanner(BannerSeverity.SUCCESS, BannerMessageKey.PRESET_UPDATED) }
-                .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
+            presetsMutex.withLock {
+                historyStore.savePresets(_uiState.value.presets)
+                    .onSuccess { postBanner(BannerSeverity.SUCCESS, BannerMessageKey.PRESET_UPDATED) }
+                    .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
+            }
         }
     }
 
@@ -517,9 +541,11 @@ class LoadTestViewModel(
             state.copy(presets = updated, selectedPresetId = nextSelected)
         }
         scope.launch {
-            historyStore.savePresets(updated)
-                .onSuccess { postBanner(BannerSeverity.INFO, BannerMessageKey.PRESET_DELETED) }
-                .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
+            presetsMutex.withLock {
+                historyStore.savePresets(_uiState.value.presets)
+                    .onSuccess { postBanner(BannerSeverity.INFO, BannerMessageKey.PRESET_DELETED) }
+                    .onFailure { postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, it.message) }
+            }
         }
     }
 
@@ -629,30 +655,32 @@ class LoadTestViewModel(
                 )
             }
             scope.launch {
-                val currentHistory = _uiState.value.history
-                historyStore.appendReport(currentHistory, report, configSummary = runSummary)
-                    .onSuccess { updatedHistory ->
-                        _uiState.update { current ->
-                            val baselineId = current.baselineReportId
-                            val currentId = report.id
-                            current.copy(
-                                activeReport = report,
-                                activeConfigSummary = runSummary,
-                                history = updatedHistory,
-                                compareCurrentReportId = currentId,
-                                activeDiff = computeDiff(updatedHistory, baselineId, currentId),
-                            )
+                historyMutex.withLock {
+                    val currentHistory = _uiState.value.history
+                    historyStore.appendReport(currentHistory, report, configSummary = runSummary)
+                        .onSuccess { updatedHistory ->
+                            _uiState.update { current ->
+                                val baselineId = current.baselineReportId
+                                val currentId = report.id
+                                current.copy(
+                                    activeReport = report,
+                                    activeConfigSummary = runSummary,
+                                    history = updatedHistory,
+                                    compareCurrentReportId = currentId,
+                                    activeDiff = computeDiff(updatedHistory, baselineId, currentId),
+                                )
+                            }
                         }
-                    }
-                    .onFailure { err ->
-                        _uiState.update {
-                            it.copy(
-                                activeReport = report,
-                                activeConfigSummary = runSummary,
-                            )
+                        .onFailure { err ->
+                            _uiState.update {
+                                it.copy(
+                                    activeReport = report,
+                                    activeConfigSummary = runSummary,
+                                )
+                            }
+                            postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
                         }
-                        postBanner(BannerSeverity.WARNING, BannerMessageKey.STORAGE_FAILED, err.message)
-                    }
+                }
             }
         } else {
             _uiState.update { it.copy(sessionState = state) }
@@ -743,27 +771,29 @@ class LoadTestViewModel(
 
     fun deleteHistoryEntry(reportId: String) {
         scope.launch {
-            historyStore.deleteReport(_uiState.value.history, reportId)
-                .onSuccess { updated ->
-                    _uiState.update { state ->
-                        val deletedActive = state.activeReport?.id == reportId
-                        val nextActive = if (deletedActive) updated.firstOrNull()?.report else state.activeReport
-                        val nextActiveSummary = if (deletedActive) updated.firstOrNull()?.configSummary else state.activeConfigSummary
-                        val nextBaseline = if (state.baselineReportId == reportId) null else state.baselineReportId
-                        val nextCurrent = if (state.compareCurrentReportId == reportId) updated.firstOrNull()?.report?.id else state.compareCurrentReportId
-                        state.copy(
-                            history = updated,
-                            activeReport = nextActive,
-                            activeConfigSummary = nextActiveSummary,
-                            baselineReportId = nextBaseline,
-                            compareCurrentReportId = nextCurrent,
-                            activeDiff = computeDiff(updated, nextBaseline, nextCurrent),
-                        )
+            historyMutex.withLock {
+                historyStore.deleteReport(_uiState.value.history, reportId)
+                    .onSuccess { updated ->
+                        _uiState.update { state ->
+                            val deletedActive = state.activeReport?.id == reportId
+                            val nextActive = if (deletedActive) updated.firstOrNull()?.report else state.activeReport
+                            val nextActiveSummary = if (deletedActive) updated.firstOrNull()?.configSummary else state.activeConfigSummary
+                            val nextBaseline = if (state.baselineReportId == reportId) null else state.baselineReportId
+                            val nextCurrent = if (state.compareCurrentReportId == reportId) updated.firstOrNull()?.report?.id else state.compareCurrentReportId
+                            state.copy(
+                                history = updated,
+                                activeReport = nextActive,
+                                activeConfigSummary = nextActiveSummary,
+                                baselineReportId = nextBaseline,
+                                compareCurrentReportId = nextCurrent,
+                                activeDiff = computeDiff(updated, nextBaseline, nextCurrent),
+                            )
+                        }
                     }
-                }
-                .onFailure { err ->
-                    postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, err.message)
-                }
+                    .onFailure { err ->
+                        postBanner(BannerSeverity.ERROR, BannerMessageKey.STORAGE_FAILED, err.message)
+                    }
+            }
         }
     }
 
@@ -857,32 +887,34 @@ class LoadTestViewModel(
 
     fun importHistoryJson(rawJson: String) {
         scope.launch {
-            historyStore.importJson(_uiState.value.history, rawJson)
-                .onSuccess { [merged, count] ->
-                    _uiState.update { state ->
-                        val nextActive = state.activeReport ?: merged.firstOrNull()?.report
-                        val nextActiveSummary = if (state.activeReport == null) {
-                            merged.firstOrNull()?.configSummary
-                        } else {
-                            state.activeConfigSummary
+            historyMutex.withLock {
+                historyStore.importJson(_uiState.value.history, rawJson)
+                    .onSuccess { [merged, count] ->
+                        _uiState.update { state ->
+                            val nextActive = state.activeReport ?: merged.firstOrNull()?.report
+                            val nextActiveSummary = if (state.activeReport == null) {
+                                merged.firstOrNull()?.configSummary
+                            } else {
+                                state.activeConfigSummary
+                            }
+                            val nextBaseline = state.baselineReportId ?: merged.getOrNull(1)?.report?.id
+                            val nextCurrent = state.compareCurrentReportId ?: merged.firstOrNull()?.report?.id
+                            state.copy(
+                                history = merged,
+                                activeReport = nextActive,
+                                activeConfigSummary = nextActiveSummary,
+                                baselineReportId = nextBaseline,
+                                compareCurrentReportId = nextCurrent,
+                                activeDiff = computeDiff(merged, nextBaseline, nextCurrent),
+                                transferDialog = null,
+                            )
                         }
-                        val nextBaseline = state.baselineReportId ?: merged.getOrNull(1)?.report?.id
-                        val nextCurrent = state.compareCurrentReportId ?: merged.firstOrNull()?.report?.id
-                        state.copy(
-                            history = merged,
-                            activeReport = nextActive,
-                            activeConfigSummary = nextActiveSummary,
-                            baselineReportId = nextBaseline,
-                            compareCurrentReportId = nextCurrent,
-                            activeDiff = computeDiff(merged, nextBaseline, nextCurrent),
-                            transferDialog = null,
-                        )
+                        postBanner(BannerSeverity.SUCCESS, BannerMessageKey.IMPORTED, count.toString())
                     }
-                    postBanner(BannerSeverity.SUCCESS, BannerMessageKey.IMPORTED, count.toString())
-                }
-                .onFailure { err ->
-                    postBanner(BannerSeverity.ERROR, BannerMessageKey.IMPORT_FAILED, err.message ?: "Invalid JSON")
-                }
+                    .onFailure { err ->
+                        postBanner(BannerSeverity.ERROR, BannerMessageKey.IMPORT_FAILED, err.message ?: "Invalid JSON")
+                    }
+            }
         }
     }
 

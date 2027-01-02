@@ -62,10 +62,10 @@
     <string name="tooltip_mode_step">Switch target RPS across timed steps to stress-test scaling thresholds.</string>
     <string name="tooltip_concurrency">Active concurrent TCP connections (auto-clamped to 1–100000). Start around 10–100 (autocannon defaults to 10) and raise until latency climbs sharply to find capacity.</string>
     <string name="tooltip_max_concurrency">Upper bound of simultaneous in-flight connections in open-loop mode (1–100000). Set high enough to sustain target RPS during latency spikes without exhausting target sockets.</string>
-    <string name="tooltip_target_rps">Target requests per second (0.1–10000000).</string>
+    <string name="tooltip_target_rps">Target requests per second (0.1–1000000).</string>
     <string name="tooltip_ramp_up_sec">Duration in seconds to linearly ramp from Start RPS to Target RPS (1–86400).</string>
     <string name="tooltip_step_at_sec">Elapsed time in seconds when this step target RPS takes effect (0–86400).</string>
-    <string name="tooltip_step_rps">Target RPS applied once this step timestamp is reached (0–10000000).</string>
+    <string name="tooltip_step_rps">Target RPS applied once this step timestamp is reached (0–1000000).</string>
     <string name="tooltip_duration_sec">Total measurement duration in seconds after warmup completes (1–86400; autocannon defaults to 10s).</string>
     <string name="tooltip_total_requests">Total measured requests to send before stopping (1–100000000), excluding warmup requests.</string>
     <string name="tooltip_warmup">Seconds to warm up connections, TLS, and server JIT before recording stats (0–3600). Use 2–5s for steady-state benchmarks; 0s skips warmup.</string>

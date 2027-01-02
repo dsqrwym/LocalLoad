@@ -4,7 +4,8 @@ import kotlinx.coroutines.*
 import kotlinx.coroutines.sync.Semaphore
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.config.LoadMode
-import org.dsqrwym.localload.engine.config.MS_PER_SECOND
+import org.dsqrwym.localload.engine.config.NS_PER_MILLISECOND
+import org.dsqrwym.localload.engine.config.NS_PER_SECOND
 import org.dsqrwym.localload.engine.config.PreparedRequestSpec
 import org.dsqrwym.localload.engine.config.StopCondition
 import org.dsqrwym.localload.engine.rate.toExpectedIntervalNs
@@ -135,16 +136,15 @@ internal object CoroutineLoadRunner {
             is LoadMode.OpenLoop -> launch {
                 val schedule = mode.rate.toSchedule()
                 val semaphore = Semaphore(mode.maxConcurrency)
-                val activeRequests = mutableSetOf<Job>()
+                val requestsParent = SupervisorJob(parent = currentCoroutineContext().job)
+                val requestsScope = CoroutineScope(currentCoroutineContext() + requestsParent)
                 var budgetAccum = 0.0
-                var lastElapsedMs = 0L
+                var lastElapsedNs = 0L
                 var wasWarmup = warmupActive.load()
 
                 val stopCanceller = launch(start = CoroutineStart.UNDISPATCHED) {
                     stopSignal.awaitStop()
-                    for (job in activeRequests.toList()) {
-                        job.cancel()
-                    }
+                    requestsParent.cancel()
                 }
 
                 try {
@@ -152,15 +152,19 @@ internal object CoroutineLoadRunner {
                         val isWarmupNow = warmupActive.load()
                         if (wasWarmup && !isWarmupNow) {
                             wasWarmup = false
-                            lastElapsedMs = 0L
+                            lastElapsedNs = 0L
                             budgetAccum = 0.0
                         }
                         val mark = measurementMark.load() ?: phaseStartRef
-                        val nowMs = mark.elapsedNow().inWholeMilliseconds
-                        val dtMs = (nowMs - lastElapsedMs).coerceAtLeast(1L)
+                        val nowNs = mark.elapsedNow().inWholeNanoseconds.coerceAtLeast(0L)
+                        val dtNs = (nowNs - lastElapsedNs).coerceAtLeast(0L)
+                        val nowMs = nowNs / NS_PER_MILLISECOND
                         val rps = schedule.rpsAt(nowMs)
-                        budgetAccum += rps * (dtMs.toDouble() / MS_PER_SECOND.toDouble())
-                        lastElapsedMs = nowMs
+                        if (rps <= 0.0 && !isWarmupNow && schedule.isExhaustedAt(nowMs)) {
+                            break
+                        }
+                        budgetAccum += rps * (dtNs.toDouble() / NS_PER_SECOND.toDouble())
+                        lastElapsedNs = nowNs
 
                         var budgetExhausted = false
                         while (budgetAccum >= 1.0 && !stopSignal.isStopped && isActive) {
@@ -176,23 +180,23 @@ internal object CoroutineLoadRunner {
                             }
                             budgetAccum -= 1.0
                             val expectedIntervalNs = if (isWarmupNow) 0L else rps.toExpectedIntervalNs()
-                            val reqJob = launch {
+                            requestsScope.launch {
                                 try {
                                     runOne(expectedIntervalNs = expectedIntervalNs, startedDuringWarmup = isWarmupNow)
                                 } finally {
                                     semaphore.release()
                                 }
                             }
-                            activeRequests.add(reqJob)
-                            reqJob.invokeOnCompletion { activeRequests.remove(reqJob) }
                         }
 
                         if (budgetExhausted) break
                         delay(OPEN_LOOP_TICK_MS.milliseconds)
                     }
-                    activeRequests.toList().joinAll()
+                    requestsParent.complete()
+                    requestsParent.join()
                 } finally {
                     stopCanceller.cancel()
+                    requestsParent.cancel()
                 }
             }
         }

@@ -5,35 +5,42 @@ import android.content.Context
 import android.util.AtomicFile
 import androidx.compose.ui.platform.ClipEntry
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 
 private class AndroidPlatformBridge(
     private val storageDir: File,
 ) : PlatformBridge {
+    private val fileMutex = Mutex()
     override val supportsNativeFileDialogs: Boolean = false
 
-    override suspend fun readStorageFile(fileName: String): Result<String?> = withContext(Dispatchers.IO) {
-        runCatching {
-            val safeName = fileName.sanitizeStorageFileName()
-            val baseFile = File(storageDir, safeName)
-            val backupFile = File(storageDir, "$safeName.bak")
-            if (!baseFile.exists() && !backupFile.exists()) return@runCatching null
-            AtomicFile(baseFile).readFully().decodeToString()
+    override suspend fun readStorageFile(fileName: String): Result<String?> = fileMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val safeName = fileName.sanitizeStorageFileName()
+                val baseFile = File(storageDir, safeName)
+                val backupFile = File(storageDir, "$safeName.bak")
+                if (!baseFile.exists() && !backupFile.exists()) return@runCatching null
+                AtomicFile(baseFile).readFully().decodeToString()
+            }
         }
     }
 
-    override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> = withContext(Dispatchers.IO) {
-        runCatching {
-            if (!storageDir.exists()) storageDir.mkdirs()
-            val atomicFile = AtomicFile(File(storageDir, fileName.sanitizeStorageFileName()))
-            val out = atomicFile.startWrite()
-            try {
-                out.write(content.encodeToByteArray())
-                atomicFile.finishWrite(out)
-            } catch (e: Throwable) {
-                atomicFile.failWrite(out)
-                throw e
+    override suspend fun writeStorageFile(fileName: String, content: String): Result<Unit> = fileMutex.withLock {
+        withContext(Dispatchers.IO) {
+            runCatching {
+                if (!storageDir.exists()) storageDir.mkdirs()
+                val atomicFile = AtomicFile(File(storageDir, fileName.sanitizeStorageFileName()))
+                val out = atomicFile.startWrite()
+                try {
+                    out.write(content.encodeToByteArray())
+                    atomicFile.finishWrite(out)
+                } catch (e: Throwable) {
+                    atomicFile.failWrite(out)
+                    throw e
+                }
             }
         }
     }

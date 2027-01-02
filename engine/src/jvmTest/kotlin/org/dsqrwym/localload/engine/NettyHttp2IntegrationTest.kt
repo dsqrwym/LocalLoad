@@ -7,6 +7,8 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
+import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpOptions
 import org.dsqrwym.localload.engine.config.HttpVersion
@@ -194,6 +196,80 @@ class NettyHttp2IntegrationTest {
             )
             assertTrue(completed.report.coCorrected)
             assertEquals(0L, completed.report.errorCount)
+        }
+    }
+
+    @Test
+    fun httpsAutoTlsRejectionTerminatesWithTlsErrors() = runBlocking {
+        LoopbackServerHarness(useTls = true, enableHttp2 = false).use { server ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val session = assertIs<ValidationResult.Valid<LoadTestSession>>(
+                    LoadTestSession.create(
+                        LoadTestSpec(
+                            url = "${server.baseUrl}/tls-rejected",
+                            mode = LoadMode.ClosedLoop(concurrency = 2),
+                            stopCondition = StopCondition.TotalRequests(4L),
+                            http = HttpOptions(
+                                version = HttpVersion.AUTO,
+                                allowInsecureTls = false,
+                                connectTimeoutMs = 2_000L,
+                            ),
+                        ),
+                        scope,
+                    )
+                ).value
+                session.start()
+                val completed = assertIs<SessionState.Completed>(
+                    withTimeout(5_000) { session.awaitCompletion() }
+                )
+                assertEquals(4L, completed.report.errorCount)
+                assertTrue(
+                    (completed.report.errorCounts[RequestErrorKind.TLS_ERROR] ?: 0L) >= 1L,
+                    "Expected TLS_ERROR errors, got ${completed.report.errorCounts}",
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun httpsAutoOpenLoopTlsRejectionTerminatesWithTlsErrors() = runBlocking {
+        LoopbackServerHarness(useTls = true, enableHttp2 = false).use { server ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val session = assertIs<ValidationResult.Valid<LoadTestSession>>(
+                    LoadTestSession.create(
+                        LoadTestSpec(
+                            url = "${server.baseUrl}/tls-rejected-open",
+                            mode = LoadMode.OpenLoop(
+                                rate = RateSpec.Constant(rps = 200.0),
+                                maxConcurrency = 2,
+                            ),
+                            stopCondition = StopCondition.TotalRequests(4L),
+                            http = HttpOptions(
+                                version = HttpVersion.AUTO,
+                                allowInsecureTls = false,
+                                connectTimeoutMs = 2_000L,
+                            ),
+                        ),
+                        scope,
+                    )
+                ).value
+                session.start()
+                val completed = assertIs<SessionState.Completed>(
+                    withTimeout(5_000) { session.awaitCompletion() }
+                )
+                assertEquals(4L, completed.report.totalRequests)
+                assertEquals(4L, completed.report.errorCount)
+                assertTrue(
+                    (completed.report.errorCounts[RequestErrorKind.TLS_ERROR] ?: 0L) >= 1L,
+                    "Expected TLS_ERROR errors, got ${completed.report.errorCounts}",
+                )
+            } finally {
+                scope.cancel()
+            }
         }
     }
 

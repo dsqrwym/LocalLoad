@@ -412,6 +412,33 @@ class LoadTestViewModelIntegrationTest {
         }
     }
 
+    @Test
+    fun unsupportedConnectTimeoutFallsBackAndConcurrentSettingsSaveKeepsBothChanges() = runBlocking {
+        val bridge = TestMemoryBridge()
+        val vm = LoadTestViewModel(
+            capabilities = currentEngineCapabilities().copy(supportsConnectTimeout = false),
+            historyStore = HistoryStore(bridge) { 1_000L },
+            settingsStore = SettingsStore(bridge),
+            platformBridge = bridge,
+            scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+        )
+        try {
+            vm.updateUrl("https://127.0.0.1:8443/no-conn-timeout")
+            vm.updateConnectTimeoutMs("999")
+            val spec = assertNotNull(vm.buildSpecFromForm(vm.uiState.value.form))
+            assertEquals(LoadTestFormMapper.DEFAULT_CONNECT_TIMEOUT_MS, spec.http.connectTimeoutMs)
+
+            vm.setThemeMode(AppThemeMode.DARK)
+            vm.setLanguage(AppLanguage.ES)
+            delay(100L.milliseconds)
+            val persisted = HistoryJsonCodec.decodeSettings(assertNotNull(bridge.files["settings.json"])).getOrThrow()
+            assertEquals(AppThemeMode.DARK, persisted.themeMode)
+            assertEquals(AppLanguage.ES, persisted.language)
+        } finally {
+            vm.close()
+        }
+    }
+
     private suspend fun awaitCompleted(container: AppContainer) {
         val deadline = System.currentTimeMillis() + 15_000L
         while (System.currentTimeMillis() < deadline) {

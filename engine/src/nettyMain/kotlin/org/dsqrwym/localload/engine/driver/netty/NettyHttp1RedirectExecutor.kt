@@ -3,6 +3,7 @@ package org.dsqrwym.localload.engine.driver.netty
 import io.netty.bootstrap.Bootstrap
 import io.netty.buffer.Unpooled
 import io.netty.channel.Channel
+import io.netty.channel.ChannelFuture
 import io.netty.channel.ChannelHandlerContext
 import io.netty.channel.ChannelInitializer
 import io.netty.channel.EventLoop
@@ -16,13 +17,16 @@ import io.netty.handler.codec.http.HttpResponse
 import io.netty.handler.codec.http.LastHttpContent
 import io.netty.handler.ssl.SslContext
 import io.netty.handler.ssl.SslHandshakeCompletionEvent
+import io.netty.util.concurrent.ScheduledFuture
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpVersion
+import org.dsqrwym.localload.engine.config.NS_PER_MILLISECOND
 import org.dsqrwym.localload.engine.config.ParsedUrl
 import org.dsqrwym.localload.engine.config.PreparedRequestSpec
 import org.dsqrwym.localload.engine.config.SpecValidator
 import org.dsqrwym.localload.engine.driver.MetricsSink
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 internal fun Int.isHttpRedirectStatus(): Boolean =
@@ -44,6 +48,7 @@ internal fun resolveHttpRedirectUrl(base: ParsedUrl, location: String): ParsedUr
 
 /**
  * HTTP/1.1 重定向跟随执行器（仅在启用 followRedirects 且收到 3xx 时进入，不污染主请求热路径）。
+ * 所有状态均在绑定 EventLoop 线程上读写。
  */
 internal class NettyHttp1RedirectExecutor(
     private val eventLoop: EventLoop,
@@ -54,9 +59,31 @@ internal class NettyHttp1RedirectExecutor(
     private val wireCounter: WireByteCountingHandler,
     private val sink: MetricsSink,
     private val compressionEnabled: Boolean,
+    private val requestTimeoutNs: Long,
     private val isStopping: () -> Boolean,
-    private val onFinished: () -> Unit,
 ) {
+    private val activeChannels = HashSet<Channel>()
+    private val activeConnectFutures = HashSet<ChannelFuture>()
+    private val activeTimeouts = HashSet<ScheduledFuture<*>>()
+
+    fun shutdownAll() {
+        for (timeout in activeTimeouts) {
+            timeout.cancel(false)
+        }
+        activeTimeouts.clear()
+        for (future in activeConnectFutures) {
+            future.cancel(false)
+        }
+        activeConnectFutures.clear()
+        val channels = activeChannels.toList()
+        activeChannels.clear()
+        for (channel in channels) {
+            if (channel.isOpen) {
+                channel.close()
+            }
+        }
+    }
+
     fun execute(
         targetUrl: ParsedUrl,
         method: HttpMethod,
@@ -65,10 +92,50 @@ internal class NettyHttp1RedirectExecutor(
         expectedIntervalNs: Long,
         startedDuringWarmup: Boolean,
         hopsRemaining: Int,
-        previousChannel: Channel,
-        closePreviousChannel: Boolean,
-        onResume: () -> Unit,
+        onComplete: () -> Unit,
     ) {
+        val chainCompleted = AtomicBoolean(false)
+        fun finishChain() {
+            if (chainCompleted.compareAndSet(false, true)) {
+                onComplete()
+            }
+        }
+
+        executeHop(
+            targetUrl = targetUrl,
+            method = method,
+            bodyBytes = bodyBytes,
+            originStartNs = originStartNs,
+            expectedIntervalNs = expectedIntervalNs,
+            startedDuringWarmup = startedDuringWarmup,
+            hopsRemaining = hopsRemaining,
+            finishChain = ::finishChain,
+        )
+    }
+
+    private fun executeHop(
+        targetUrl: ParsedUrl,
+        method: HttpMethod,
+        bodyBytes: ByteArray,
+        originStartNs: Long,
+        expectedIntervalNs: Long,
+        startedDuringWarmup: Boolean,
+        hopsRemaining: Int,
+        finishChain: () -> Unit,
+    ) {
+        if (isStopping()) {
+            finishChain()
+            return
+        }
+        val remainingNs = requestTimeoutNs - (System.nanoTime() - originStartNs)
+        if (remainingNs <= 0L) {
+            if (!startedDuringWarmup) {
+                sink.onError(System.nanoTime() - originStartNs, RequestErrorKind.REQUEST_TIMEOUT, expectedIntervalNs)
+            }
+            finishChain()
+            return
+        }
+
         val rawBytes = encodeHttp11RedirectRequest(
             method = method,
             hostHeader = targetUrl.hostHeader,
@@ -81,22 +148,48 @@ internal class NettyHttp1RedirectExecutor(
         } else {
             null
         }
-        val redirectCompleted = AtomicBoolean(false)
 
-        fun finishRedirect() {
-            if (!redirectCompleted.compareAndSet(false, true)) return
-            if (closePreviousChannel && previousChannel.isOpen) {
-                previousChannel.close()
-            } else if (!isStopping()) {
-                onResume()
-            } else {
-                onFinished()
-            }
+        var currentChannel: Channel? = null
+        var connectFuture: ChannelFuture? = null
+        var hopHandled = false
+        var hopTimeout: ScheduledFuture<*>? = null
+
+        fun cancelHopTimeout() {
+            val timeout = hopTimeout ?: return
+            hopTimeout = null
+            activeTimeouts.remove(timeout)
+            timeout.cancel(false)
         }
+
+        hopTimeout = eventLoop.schedule(
+            {
+                hopTimeout?.let { activeTimeouts.remove(it) }
+                hopTimeout = null
+                if (hopHandled) return@schedule
+                hopHandled = true
+                if (!isStopping() && !startedDuringWarmup) {
+                    sink.onError(System.nanoTime() - originStartNs, RequestErrorKind.REQUEST_TIMEOUT, expectedIntervalNs)
+                }
+                connectFuture?.cancel(false)
+                currentChannel?.let { ch ->
+                    activeChannels.remove(ch)
+                    if (ch.isOpen) ch.close()
+                }
+                finishChain()
+            },
+            remainingNs.coerceAtLeast(NS_PER_MILLISECOND),
+            TimeUnit.NANOSECONDS,
+        ).also { activeTimeouts.add(it) }
 
         val redirectBootstrap = bootstrap.clone(eventLoop)
             .handler(object : ChannelInitializer<SocketChannel>() {
                 override fun initChannel(ch: SocketChannel) {
+                    if (hopHandled || isStopping()) {
+                        ch.close()
+                        return
+                    }
+                    currentChannel = ch
+                    activeChannels.add(ch)
                     val pipeline = ch.pipeline()
                     if (redirectSsl != null) {
                         pipeline.addLast(redirectSsl.newHandler(ch.alloc(), targetUrl.host, targetUrl.port))
@@ -110,19 +203,25 @@ internal class NettyHttp1RedirectExecutor(
                         private var rStatus = 0
                         private var rBytes = 0L
                         private var rLocation: String? = null
-                        private var rHandled = false
 
                         override fun channelActive(ctx: ChannelHandlerContext) {
+                            if (hopHandled || isStopping()) {
+                                ctx.close()
+                                return
+                            }
                             val buf = Unpooled.wrappedBuffer(rawBytes)
                             ctx.writeAndFlush(buf).addListener { wf ->
                                 if (!wf.isSuccess) {
-                                    if (!rHandled && !startedDuringWarmup) {
-                                        rHandled = true
-                                        sink.onError(
-                                            System.nanoTime() - originStartNs,
-                                            (wf.cause() ?: IllegalStateException("Redirect write failed")).toNettyErrorKind(),
-                                            expectedIntervalNs,
-                                        )
+                                    cancelHopTimeout()
+                                    if (!hopHandled) {
+                                        hopHandled = true
+                                        if (!isStopping() && !startedDuringWarmup) {
+                                            sink.onError(
+                                                System.nanoTime() - originStartNs,
+                                                (wf.cause() ?: IllegalStateException("Redirect write failed")).toNettyErrorKind(),
+                                                expectedIntervalNs,
+                                            )
+                                        }
                                     }
                                     ctx.close()
                                 }
@@ -142,17 +241,19 @@ internal class NettyHttp1RedirectExecutor(
                             if (msg is HttpContent) {
                                 rBytes += msg.content().readableBytes()
                             }
-                            if (msg is LastHttpContent && !rHandled) {
-                                rHandled = true
+                            if (msg is LastHttpContent && !hopHandled) {
+                                hopHandled = true
+                                cancelHopTimeout()
                                 val nextLocation = rLocation
+                                activeChannels.remove(ctx.channel())
                                 ctx.close()
-                                if (nextLocation != null && hopsRemaining > 0) {
+                                if (nextLocation != null && hopsRemaining > 0 && !isStopping()) {
                                     val nextUrl = resolveHttpRedirectUrl(targetUrl, nextLocation)
                                     if (nextUrl != null) {
                                         val nextMethod =
                                             if (rStatus == 307 || rStatus == 308) method else HttpMethod.GET
                                         val nextBody = if (nextMethod == method) bodyBytes else ByteArray(0)
-                                        execute(
+                                        executeHop(
                                             targetUrl = nextUrl,
                                             method = nextMethod,
                                             bodyBytes = nextBody,
@@ -160,14 +261,12 @@ internal class NettyHttp1RedirectExecutor(
                                             expectedIntervalNs = expectedIntervalNs,
                                             startedDuringWarmup = startedDuringWarmup,
                                             hopsRemaining = hopsRemaining - 1,
-                                            previousChannel = previousChannel,
-                                            closePreviousChannel = closePreviousChannel,
-                                            onResume = onResume,
+                                            finishChain = finishChain,
                                         )
                                         return
                                     }
                                 }
-                                if (!startedDuringWarmup) {
+                                if (!isStopping() && !startedDuringWarmup) {
                                     sink.onSuccess(
                                         latencyNs = System.nanoTime() - originStartNs,
                                         statusCode = rStatus,
@@ -175,15 +274,16 @@ internal class NettyHttp1RedirectExecutor(
                                         expectedIntervalNs = expectedIntervalNs,
                                     )
                                 }
-                                finishRedirect()
+                                finishChain()
                             }
                         }
 
                         override fun userEventTriggered(ctx: ChannelHandlerContext, evt: Any) {
                             if (evt is SslHandshakeCompletionEvent && !evt.isSuccess) {
-                                if (!rHandled) {
-                                    rHandled = true
-                                    if (!startedDuringWarmup) {
+                                cancelHopTimeout()
+                                if (!hopHandled) {
+                                    hopHandled = true
+                                    if (!isStopping() && !startedDuringWarmup) {
                                         sink.onError(
                                             System.nanoTime() - originStartNs,
                                             evt.cause().toNettyErrorKind(),
@@ -198,9 +298,10 @@ internal class NettyHttp1RedirectExecutor(
                         }
 
                         override fun exceptionCaught(ctx: ChannelHandlerContext, cause: Throwable) {
-                            if (!rHandled) {
-                                rHandled = true
-                                if (!startedDuringWarmup) {
+                            cancelHopTimeout()
+                            if (!hopHandled) {
+                                hopHandled = true
+                                if (!isStopping() && !startedDuringWarmup) {
                                     sink.onError(
                                         System.nanoTime() - originStartNs,
                                         cause.toNettyErrorKind(),
@@ -212,32 +313,44 @@ internal class NettyHttp1RedirectExecutor(
                         }
 
                         override fun channelInactive(ctx: ChannelHandlerContext) {
-                            if (!rHandled) {
-                                rHandled = true
-                                if (!startedDuringWarmup) {
+                            activeChannels.remove(ctx.channel())
+                            cancelHopTimeout()
+                            if (!hopHandled) {
+                                hopHandled = true
+                                if (!isStopping() && !startedDuringWarmup) {
                                     sink.onError(
                                         System.nanoTime() - originStartNs,
                                         RequestErrorKind.CONNECTION_RESET,
                                         expectedIntervalNs,
                                     )
                                 }
+                                finishChain()
                             }
-                            finishRedirect()
                         }
                     })
                 }
             })
 
-        redirectBootstrap.connect(targetUrl.host, targetUrl.port).addListener { future ->
-            if (!future.isSuccess) {
-                if (!startedDuringWarmup) {
-                    sink.onError(
-                        System.nanoTime() - originStartNs,
-                        (future.cause() ?: IllegalStateException("Redirect connect failed")).toNettyErrorKind(),
-                        expectedIntervalNs,
-                    )
+        val future = redirectBootstrap.connect(targetUrl.host, targetUrl.port)
+        connectFuture = future
+        activeConnectFutures.add(future)
+        future.addListener { f ->
+            activeConnectFutures.remove(future)
+            if (!f.isSuccess) {
+                cancelHopTimeout()
+                if (!hopHandled) {
+                    hopHandled = true
+                    if (!isStopping() && !startedDuringWarmup) {
+                        sink.onError(
+                            System.nanoTime() - originStartNs,
+                            (f.cause() ?: IllegalStateException("Redirect connect failed")).toNettyErrorKind(),
+                            expectedIntervalNs,
+                        )
+                    }
                 }
-                finishRedirect()
+                finishChain()
+            } else if (hopHandled || isStopping()) {
+                (f as ChannelFuture).channel().close()
             }
         }
     }

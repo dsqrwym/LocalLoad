@@ -31,6 +31,7 @@ internal object PreviewFixtures {
         supportsHttpVersionSelection = true,
         supportsHttp2 = true,
         supportsPipelining = true,
+        supportsConnectTimeout = true,
         supportsInsecureTls = true,
         supportsExactConcurrency = true,
         supportsWireByteCounts = true,

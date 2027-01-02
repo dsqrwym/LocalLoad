@@ -59,6 +59,9 @@ internal class NettyConnectionSlot(
     private var ringHead = 0
     private var ringTail = 0
     private var inFlightCount = 0
+    private var redirectsInFlight = 0
+    private val totalInFlight: Int
+        get() = inFlightCount + redirectsInFlight
 
     private var currentStatusCode = 0
     private var currentBytesRead = 0L
@@ -78,8 +81,10 @@ internal class NettyConnectionSlot(
     private var finished = false
     private var isReportedIdle = false
 
-    private val redirectExecutor by lazy(LazyThreadSafetyMode.NONE) {
-        NettyHttp1RedirectExecutor(
+    private var redirectExecutor: NettyHttp1RedirectExecutor? = null
+
+    private fun getOrCreateRedirectExecutor(): NettyHttp1RedirectExecutor {
+        return redirectExecutor ?: NettyHttp1RedirectExecutor(
             eventLoop = eventLoop,
             bootstrap = bootstrap,
             spec = spec,
@@ -88,9 +93,9 @@ internal class NettyConnectionSlot(
             wireCounter = wireCounter,
             sink = sink,
             compressionEnabled = compressionEnabled,
+            requestTimeoutNs = requestTimeoutNs,
             isStopping = { shuttingDown || stopSignal.isStopped },
-            onFinished = ::markFinished,
-        )
+        ).also { redirectExecutor = it }
     }
 
     override fun start() {
@@ -129,6 +134,7 @@ internal class NettyConnectionSlot(
         eventLoop.execute {
             shuttingDown = true
             cancelTimers()
+            redirectExecutor?.shutdownAll()
             val channel = activeChannel
             activeChannel = null
             if (channel != null && channel.isOpen) {
@@ -140,7 +146,7 @@ internal class NettyConnectionSlot(
 
     override fun finishWhenIdle() {
         eventLoop.execute {
-            if (inFlightCount == 0 && !pendingOpenLoopDispatch) {
+            if (totalInFlight == 0 && !pendingOpenLoopDispatch) {
                 shuttingDown = true
                 cancelTimers()
                 val channel = activeChannel
@@ -155,7 +161,7 @@ internal class NettyConnectionSlot(
 
     private fun connect() {
         if (shuttingDown || finished || connectInProgress || stopSignal.isStopped) return
-        if (!budget.hasRemaining()) {
+        if (!pendingOpenLoopDispatch && !budget.hasRemaining()) {
             markFinished()
             return
         }
@@ -205,7 +211,7 @@ internal class NettyConnectionSlot(
                     if (hadPendingOpenLoop && !pendingWarmup && !budget.isWarmupActive) {
                         sink.onError(latencyNs, errorKind, pendingExpected)
                     }
-                    scheduleReconnect(withBackoff = true)
+                    scheduleOpenLoopIdleAfterBackoff()
                 } else {
                     // Closed-loop acquires budget on connect failure so unreachable targets terminate deterministically.
                     val warmup = budget.isWarmupActive
@@ -238,8 +244,11 @@ internal class NettyConnectionSlot(
                 pendingStartedDuringWarmup = false
                 writeSingleRequest(channel, expected, warmup)
                 flushIfNeeded(channel)
-            } else {
+            } else if (budget.hasRemaining()) {
                 markIdle()
+            } else {
+                channel.close()
+                markFinished()
             }
         } else {
             fillPipeline(channel)
@@ -251,7 +260,7 @@ internal class NettyConnectionSlot(
         while (!shuttingDown && !stopSignal.isStopped && channel.isActive && inFlightCount < pipelineCapacity) {
             val warmup = budget.isWarmupActive
             if (!budget.tryAcquire()) {
-                if (inFlightCount == 0) {
+                if (totalInFlight == 0) {
                     channel.close()
                     markFinished()
                 }
@@ -336,8 +345,11 @@ internal class NettyConnectionSlot(
                     val redirectMethod =
                         if (statusCode == 307 || statusCode == 308) spec.spec.method else HttpMethod.GET
                     val redirectBody = if (redirectMethod == spec.spec.method) spec.bodyBytes else ByteArray(0)
-                    val previousChannel = ctx.channel()
-                    redirectExecutor.execute(
+                    redirectsInFlight++
+                    if (shouldClose) {
+                        ctx.close()
+                    }
+                    getOrCreateRedirectExecutor().execute(
                         targetUrl = targetUrl,
                         method = redirectMethod,
                         bodyBytes = redirectBody,
@@ -345,16 +357,29 @@ internal class NettyConnectionSlot(
                         expectedIntervalNs = expectedIntervalNs,
                         startedDuringWarmup = startedDuringWarmup,
                         hopsRemaining = MAX_REDIRECTS - 1,
-                        previousChannel = previousChannel,
-                        closePreviousChannel = shouldClose,
-                        onResume = {
-                            if (isOpenLoop) {
-                                if (budget.hasRemaining()) markIdle() else markFinished()
-                            } else if (previousChannel.isActive) {
-                                fillPipeline(previousChannel)
-                                flushIfNeeded(previousChannel)
+                        onComplete = {
+                            redirectsInFlight--
+                            if (shuttingDown || stopSignal.isStopped) {
+                                if (totalInFlight == 0) markFinished()
+                            } else if (isOpenLoop) {
+                                if (totalInFlight == 0 && !pendingOpenLoopDispatch) {
+                                    if (budget.hasRemaining()) {
+                                        markIdle()
+                                    } else {
+                                        activeChannel?.close()
+                                        markFinished()
+                                    }
+                                }
                             } else {
-                                scheduleReconnect(withBackoff = false)
+                                val ch = activeChannel
+                                if (!shouldClose && ch != null && ch.isActive) {
+                                    fillPipeline(ch)
+                                    flushIfNeeded(ch)
+                                } else if (budget.hasRemaining()) {
+                                    scheduleReconnect(withBackoff = false)
+                                } else if (totalInFlight == 0) {
+                                    markFinished()
+                                }
                             }
                         },
                     )
@@ -374,10 +399,11 @@ internal class NettyConnectionSlot(
             if (shouldClose) {
                 ctx.close()
             } else if (isOpenLoop) {
-                if (inFlightCount == 0 && !shuttingDown && !stopSignal.isStopped) {
+                if (totalInFlight == 0 && !shuttingDown && !stopSignal.isStopped) {
                     if (budget.hasRemaining()) {
                         markIdle()
                     } else {
+                        ctx.close()
                         markFinished()
                     }
                 }
@@ -403,12 +429,28 @@ internal class NettyConnectionSlot(
         } else {
             clearRing()
         }
+        if (pendingOpenLoopDispatch) {
+            val pendingWarmup = pendingStartedDuringWarmup
+            val pendingExpected = pendingExpectedIntervalNs
+            pendingOpenLoopDispatch = false
+            pendingExpectedIntervalNs = 0L
+            pendingStartedDuringWarmup = false
+            if (!shuttingDown && !stopSignal.isStopped && !pendingWarmup && !budget.isWarmupActive) {
+                sink.onError(0L, RequestErrorKind.CONNECTION_RESET, pendingExpected)
+            }
+        }
         if (shuttingDown || stopSignal.isStopped) {
+            if (redirectsInFlight == 0) {
+                markFinished()
+            }
+        } else if (redirectsInFlight > 0) {
+            // Wait for in-flight redirect onComplete to resume or finish the slot.
+        } else if (!budget.hasRemaining()) {
             markFinished()
-        } else if (budget.hasRemaining()) {
-            scheduleReconnect(withBackoff = false)
+        } else if (isOpenLoop) {
+            markIdle()
         } else {
-            markFinished()
+            scheduleReconnect(withBackoff = false)
         }
     }
 
@@ -513,6 +555,26 @@ internal class NettyConnectionSlot(
             {
                 reconnectFuture = null
                 connect()
+            },
+            RECONNECT_BACKOFF_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    private fun scheduleOpenLoopIdleAfterBackoff() {
+        if (shuttingDown || finished || stopSignal.isStopped || !budget.hasRemaining()) {
+            markFinished()
+            return
+        }
+        reconnectFuture?.cancel(false)
+        reconnectFuture = eventLoop.schedule(
+            {
+                reconnectFuture = null
+                if (shuttingDown || finished || stopSignal.isStopped || !budget.hasRemaining()) {
+                    markFinished()
+                } else {
+                    markIdle()
+                }
             },
             RECONNECT_BACKOFF_MS,
             TimeUnit.MILLISECONDS,

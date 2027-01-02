@@ -73,6 +73,7 @@ class WebPlatformDriverTest {
         assertFalse(caps.supportsHttpVersionSelection)
         assertFalse(caps.supportsHttp2)
         assertFalse(caps.supportsPipelining)
+        assertFalse(caps.supportsConnectTimeout)
         assertFalse(caps.supportsInsecureTls)
         assertFalse(caps.supportsExactConcurrency)
         assertFalse(caps.supportsWireByteCounts)

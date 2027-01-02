@@ -53,10 +53,14 @@ import platform.Foundation.setHTTPBody
 import platform.Foundation.setHTTPMethod
 import platform.Foundation.setValue
 import platform.darwin.NSObject
+import kotlin.concurrent.atomics.AtomicBoolean
+import kotlin.concurrent.atomics.ExperimentalAtomicApi
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
 
-@OptIn(ExperimentalForeignApi::class)
+private const val WARMUP_TASK_TAG = "warmup"
+
+@OptIn(ExperimentalForeignApi::class, ExperimentalAtomicApi::class)
 private class IosPlatformLoadDriver : LoadDriver {
     override val capabilities: EngineCapabilities = EngineCapabilities(
         engineName = "Darwin NSURLSession",
@@ -65,6 +69,7 @@ private class IosPlatformLoadDriver : LoadDriver {
         supportsHttpVersionSelection = false,
         supportsHttp2 = true,
         supportsPipelining = false,
+        supportsConnectTimeout = false,
         supportsInsecureTls = true,
         supportsExactConcurrency = true,
         supportsWireByteCounts = true,
@@ -124,14 +129,23 @@ private class IosPlatformLoadDriver : LoadDriver {
             delegateQueue = null,
         )
 
+        val warmupActive = AtomicBoolean(spec.spec.warmupMs > 0L)
         try {
             CoroutineLoadRunner.execute(
                 spec = spec,
                 sink = sink,
-                onWarmupFinished = onWarmupFinished,
+                onWarmupFinished = {
+                    warmupActive.store(false)
+                    onWarmupFinished()
+                },
                 stopSignal = stopSignal,
             ) {
-                executeDarwinRequest(session, requestTemplate, stopSignal)
+                executeDarwinRequest(
+                    session = session,
+                    requestTemplate = requestTemplate,
+                    stopSignal = stopSignal,
+                    startedDuringWarmup = warmupActive.load(),
+                )
             }
         } finally {
             // Breaks the NSURLSession -> delegate retain cycle and aborts any lingering tasks.
@@ -143,6 +157,7 @@ private class IosPlatformLoadDriver : LoadDriver {
         session: NSURLSession,
         requestTemplate: NSURLRequest,
         stopSignal: StopSignal,
+        startedDuringWarmup: Boolean,
     ): SingleRequestOutcome = suspendCancellableCoroutine { cont ->
         val task = session.dataTaskWithRequest(requestTemplate) { data, response, error ->
             if (!cont.isActive) return@dataTaskWithRequest
@@ -164,6 +179,9 @@ private class IosPlatformLoadDriver : LoadDriver {
             val statusCode = httpResponse?.statusCode?.toInt() ?: 0
             val bytesRead = data?.length?.toLong() ?: 0L
             cont.resume(SingleRequestOutcome(statusCode = statusCode, bodyBytesRead = bytesRead))
+        }
+        if (startedDuringWarmup) {
+            task.taskDescription = WARMUP_TASK_TAG
         }
         cont.invokeOnCancellation {
             task.cancel()
@@ -202,6 +220,7 @@ private class DarwinSessionDelegate(
         task: NSURLSessionTask,
         didFinishCollectingMetrics: NSURLSessionTaskMetrics,
     ) {
+        if (task.taskDescription == WARMUP_TASK_TAG) return
         var totalWireBytes = 0L
         for (item in didFinishCollectingMetrics.transactionMetrics) {
             val tx = item as? NSURLSessionTaskTransactionMetrics ?: continue

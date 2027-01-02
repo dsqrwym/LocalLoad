@@ -808,9 +808,12 @@ internal fun ConfigColumn(
                         onNormalize = callbacks.onNormalizeInputs,
                         label = stringResource(Res.string.field_connect_timeout_ms),
                         tooltip = stringResource(Res.string.tooltip_connect_timeout_ms),
-                        enabled = !isRunning,
+                        enabled = !isRunning && capabilities.supportsConnectTimeout,
                         modifier = Modifier.fillMaxWidth(),
                     )
+                    if (!capabilities.supportsConnectTimeout) {
+                        UnsupportedHint()
+                    }
                     FieldErrorLine(form.fieldErrors["http.connectTimeoutMs"])
                 }
                 Column(Modifier.weight(1f)) {

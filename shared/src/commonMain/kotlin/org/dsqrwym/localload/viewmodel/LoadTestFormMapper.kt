@@ -48,7 +48,7 @@ internal object LoadTestFormMapper {
     const val DEFAULT_REQUEST_TIMEOUT_MS = EngineConstants.DEFAULT_REQUEST_TIMEOUT_MS
     const val MIN_POSITIVE_RPS = 0.1
     const val MIN_NON_NEGATIVE_RPS = 0.0
-    const val MAX_RPS = 10_000_000.0
+    const val MAX_RPS = EngineConstants.MAX_RPS
     const val DEFAULT_TARGET_RPS = 100.0
     const val DEFAULT_RAMP_START_RPS = 10.0
     const val MIN_ERROR_RATE_PCT = 0.0
@@ -92,7 +92,7 @@ internal object LoadTestFormMapper {
                 val targetRps = parseDouble("mode.rate.targetRps", form.rampTargetRpsText)
                 val rampSec = parseLong("mode.rate.rampUpMs", form.rampUpSecText)
                 if (maxC != null && startRps != null && targetRps != null && rampSec != null) {
-                    LoadMode.OpenLoop(RateSpec.Ramp(startRps, targetRps, rampSec * 1_000L), maxC)
+                    LoadMode.OpenLoop(RateSpec.Ramp(startRps, targetRps, rampSec.secondsToMillisSaturated()), maxC)
                 } else null
             }
             LoadModeOption.OPEN_STEP -> {
@@ -106,7 +106,7 @@ internal object LoadTestFormMapper {
                         stepsOk = false
                         errors["mode.rate.steps"] = FormFieldError(FormErrorKind.INVALID_NUMBER)
                     } else {
-                        stepPoints.add(RateSpec.StepPoint(atMs = atSec * 1_000L, rps = rps))
+                        stepPoints.add(RateSpec.StepPoint(atMs = atSec.secondsToMillisSaturated(), rps = rps))
                     }
                 }
                 if (maxC != null && stepsOk) LoadMode.OpenLoop(RateSpec.Step(stepPoints), maxC) else null
@@ -116,7 +116,7 @@ internal object LoadTestFormMapper {
         val stopCondition: StopCondition? = when (form.stopOption) {
             StopConditionOption.DURATION -> {
                 val sec = parseLong("stopCondition.durationMs", form.durationSecText)
-                sec?.let { StopCondition.Duration(durationMs = it * 1_000L) }
+                sec?.let { StopCondition.Duration(durationMs = it.secondsToMillisSaturated()) }
             }
             StopConditionOption.TOTAL_REQUESTS -> {
                 val count = parseLong("stopCondition.count", form.totalRequestsText)
@@ -141,7 +141,11 @@ internal object LoadTestFormMapper {
         val supportsIoThreads = capabilities.supportsExactConcurrency && capabilities.supportsPipelining
 
         val warmupSec = parseLong("warmupMs", form.warmupSecText)
-        val connectTimeoutMs = parseLong("http.connectTimeoutMs", form.connectTimeoutMsText)
+        val connectTimeoutMs = if (capabilities.supportsConnectTimeout) {
+            parseLong("http.connectTimeoutMs", form.connectTimeoutMsText)
+        } else {
+            DEFAULT_CONNECT_TIMEOUT_MS
+        }
         val requestTimeoutMs = parseLong("http.requestTimeoutMs", form.requestTimeoutMsText)
         val pipelining = if (supportsPipeliningInContext) {
             parseInt("http.pipeliningFactor", form.pipeliningText)
@@ -186,7 +190,7 @@ internal object LoadTestFormMapper {
             body = bodyBytes,
             mode = mode,
             stopCondition = stopCondition,
-            warmupMs = warmupSec * 1_000L,
+            warmupMs = warmupSec.secondsToMillisSaturated(),
             http = HttpOptions(
                 version = effectiveHttpVersion,
                 connectTimeoutMs = connectTimeoutMs,
@@ -315,6 +319,12 @@ internal object LoadTestFormMapper {
     private fun normalizeDecimal(raw: String, min: Double, max: Double, defaultValue: Double): String {
         val parsed = raw.trim().toDoubleOrNull()?.takeIf { it.isFinite() } ?: return defaultValue.formatCleanBound()
         return parsed.coerceIn(min, max).formatCleanBound()
+    }
+
+    private fun Long.secondsToMillisSaturated(): Long = when {
+        this > Long.MAX_VALUE / 1_000L -> Long.MAX_VALUE
+        this < Long.MIN_VALUE / 1_000L -> Long.MIN_VALUE
+        else -> this * 1_000L
     }
 
     internal fun Double.formatCleanBound(): String {

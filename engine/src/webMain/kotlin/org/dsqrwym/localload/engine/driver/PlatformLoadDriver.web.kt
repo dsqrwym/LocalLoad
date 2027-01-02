@@ -55,6 +55,7 @@ private class WebPlatformLoadDriver : LoadDriver {
         supportsHttpVersionSelection = false,
         supportsHttp2 = false,
         supportsPipelining = false,
+        supportsConnectTimeout = false,
         supportsInsecureTls = false,
         supportsExactConcurrency = false,
         supportsWireByteCounts = false,

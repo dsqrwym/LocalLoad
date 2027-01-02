@@ -35,6 +35,8 @@ import org.dsqrwym.localload.ui.theme.ChartColors
 import org.dsqrwym.localload.viewmodel.LiveChartPoint
 import org.jetbrains.compose.resources.stringResource
 import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.pow
 
 private const val MS_PER_SECOND = 1_000.0
 private const val NS_PER_MS = 1_000_000.0
@@ -103,6 +105,49 @@ fun LiveLatencyChartCard(
     )
 }
 
+internal object PercentileTailAxis {
+    const val MAX_TAIL_PERCENTILE: Double = 99.999
+    const val MAX_TAIL_NINES: Double = 5.0
+    private const val MIN_REMAINING_TAIL: Double = 1e-5
+
+    fun percentileToTailX(percentile: Double): Double {
+        val clampedPct = percentile.coerceIn(0.0, MAX_TAIL_PERCENTILE)
+        val remaining = (1.0 - clampedPct / 100.0).coerceIn(MIN_REMAINING_TAIL, 1.0)
+        return -log10(remaining)
+    }
+
+    fun tailXToPercentile(x: Double): Double {
+        val clampedX = x.coerceIn(0.0, MAX_TAIL_NINES)
+        return (100.0 * (1.0 - 10.0.pow(-clampedX))).coerceIn(0.0, MAX_TAIL_PERCENTILE)
+    }
+
+    fun formatTailX(x: Double): String {
+        val pct = tailXToPercentile(x)
+        val decimals = when {
+            x < 1.5 -> 1
+            x < 2.5 -> 2
+            x < 3.5 -> 3
+            x < 4.5 -> 4
+            else -> 5
+        }
+        val formatted = HumanFormatter.formatFixed(pct, decimals)
+            .let { if ('.' in it) it.trimEnd('0').trimEnd('.') else it }
+        return "$formatted%"
+    }
+
+    fun mapSeriesPoints(pts: List<PercentilePoint>): List<Pair<Double, Double>> {
+        if (pts.isEmpty()) return emptyList()
+        val filtered = if (pts.count { it.percentile < 100.0 } >= 2) {
+            pts.filter { it.percentile < 100.0 }
+        } else {
+            pts
+        }
+        return filtered.map { pt ->
+            percentileToTailX(pt.percentile) to (pt.latencyNs.toDouble() / NS_PER_MS)
+        }
+    }
+}
+
 @Composable
 fun PercentileCurveCard(
     title: String,
@@ -116,10 +161,7 @@ fun PercentileCurveCard(
             ChartSeries(
                 label = label,
                 color = colors.getOrElse(idx) { ChartColors.Rps },
-                points = pts.mapIndexed { i, pt ->
-                    val x = if (pts.size <= 1) 1.0 else i.toDouble() / (pts.size - 1).toDouble()
-                    x to (pt.latencyNs.toDouble() / NS_PER_MS)
-                },
+                points = PercentileTailAxis.mapSeriesPoints(pts),
                 fillArea = nonEmpty.size == 1,
             )
         }
@@ -127,7 +169,7 @@ fun PercentileCurveCard(
     LineChartCard(
         title = title,
         series = chartSeries,
-        xFormatter = { "${HumanFormatter.formatFixed(it * 100.0, 1)}%" },
+        xFormatter = PercentileTailAxis::formatTailX,
         yFormatter = { "${HumanFormatter.formatFixed(it, 2)} ms" },
         interactiveZoomPan = true,
         modifier = modifier,

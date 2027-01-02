@@ -7,6 +7,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpOptions
@@ -355,6 +356,105 @@ class NettyLoadDriverIntegrationTest {
             afterNettyThreads <= baselineNettyThreads,
             "Possible EventLoop thread leak: baseline=$baselineNettyThreads, after=$afterNettyThreads",
         )
+    }
+
+    @Test
+    fun openLoopAgainstRefusedPortRecordsErrorsAndTerminates() = runBlocking {
+        val closedPort = ServerSocket(0).use { it.localPort }
+        val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        try {
+            val session = assertIs<ValidationResult.Valid<LoadTestSession>>(
+                LoadTestSession.create(
+                    LoadTestSpec(
+                        url = "http://127.0.0.1:$closedPort/",
+                        mode = LoadMode.OpenLoop(
+                            rate = RateSpec.Constant(rps = 200.0),
+                            maxConcurrency = 4,
+                        ),
+                        stopCondition = StopCondition.TotalRequests(6L),
+                        http = HttpOptions(connectTimeoutMs = 500L),
+                    ),
+                    scope,
+                )
+            ).value
+            session.start()
+            val completed = assertIs<SessionState.Completed>(
+                withTimeout(5_000) { session.awaitCompletion() }
+            )
+            assertEquals(6L, completed.report.totalRequests)
+            assertEquals(6L, completed.report.errorCount)
+            assertTrue(
+                (completed.report.errorCounts[RequestErrorKind.CONNECTION_REFUSED] ?: 0L) >= 1L,
+                "Expected CONNECTION_REFUSED errors, got ${completed.report.errorCounts}",
+            )
+        } finally {
+            scope.cancel()
+        }
+    }
+
+    @Test
+    fun redirectWithConnectionCloseCompletesSingleRequest() = runBlocking {
+        LoopbackServerHarness().use { server ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val session = assertIs<ValidationResult.Valid<LoadTestSession>>(
+                    LoadTestSession.create(
+                        LoadTestSpec(
+                            url = "${server.baseUrl}/redirect",
+                            mode = LoadMode.ClosedLoop(concurrency = 1),
+                            stopCondition = StopCondition.TotalRequests(1L),
+                            http = HttpOptions(keepAlive = false, followRedirects = true),
+                        ),
+                        scope,
+                    )
+                ).value
+                session.start()
+                val completed = assertIs<SessionState.Completed>(
+                    withTimeout(5_000) { session.awaitCompletion() }
+                )
+                assertEquals(1L, completed.report.totalRequests)
+                assertEquals(1L, completed.report.successCount)
+                assertEquals(mapOf(200 to 1L), completed.report.statusCounts)
+            } finally {
+                scope.cancel()
+            }
+        }
+    }
+
+    @Test
+    fun redirectToSlowTargetTimesOutDeterministically() = runBlocking {
+        LoopbackServerHarness(responseDelayMs = 400L).use { server ->
+            val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+            try {
+                val session = assertIs<ValidationResult.Valid<LoadTestSession>>(
+                    LoadTestSession.create(
+                        LoadTestSpec(
+                            url = "${server.baseUrl}/redirect",
+                            mode = LoadMode.ClosedLoop(concurrency = 1),
+                            stopCondition = StopCondition.TotalRequests(1L),
+                            http = HttpOptions(
+                                keepAlive = true,
+                                followRedirects = true,
+                                requestTimeoutMs = 150L,
+                            ),
+                        ),
+                        scope,
+                    )
+                ).value
+                session.start()
+                val completed = assertIs<SessionState.Completed>(
+                    withTimeout(5_000) { session.awaitCompletion() }
+                )
+                assertEquals(1L, completed.report.totalRequests)
+                assertEquals(1L, completed.report.errorCount)
+                assertTrue(
+                    (completed.report.errorCounts[RequestErrorKind.REQUEST_TIMEOUT] ?: 0L) >= 1L,
+                    "Expected REQUEST_TIMEOUT errors, got ${completed.report.errorCounts}",
+                )
+            } finally {
+                scope.cancel()
+            }
+        }
     }
 
     private fun countLiveNettyThreads(): Int {

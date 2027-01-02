@@ -5,6 +5,7 @@ import org.dsqrwym.localload.engine.config.RateSpec
 
 internal interface RateSchedule {
     fun rpsAt(elapsedMs: Long): Double
+    fun isExhaustedAt(elapsedMs: Long): Boolean = false
 }
 
 internal fun RateSpec.toSchedule(): RateSchedule = when (this) {
@@ -41,6 +42,8 @@ private class RampRateSchedule(
 private class StepRateSchedule(
     private val sortedSteps: List<RateSpec.StepPoint>,
 ) : RateSchedule {
+    private val lastStep = sortedSteps.lastOrNull()
+
     override fun rpsAt(elapsedMs: Long): Double {
         var current = 0.0
         for (step in sortedSteps) {
@@ -52,11 +55,16 @@ private class StepRateSchedule(
         }
         return current
     }
+
+    override fun isExhaustedAt(elapsedMs: Long): Boolean =
+        lastStep == null || (elapsedMs >= lastStep.atMs && lastStep.rps <= 0.0)
 }
 
 private class CompositeRateSchedule(
     private val segments: List<RateSpec.Segment>,
 ) : RateSchedule {
+    private val maxToMs = segments.maxOfOrNull { it.toMs } ?: 0L
+
     override fun rpsAt(elapsedMs: Long): Double {
         for (segment in segments) {
             if (elapsedMs >= segment.fromMs && elapsedMs < segment.toMs) {
@@ -65,4 +73,6 @@ private class CompositeRateSchedule(
         }
         return 0.0
     }
+
+    override fun isExhaustedAt(elapsedMs: Long): Boolean = elapsedMs >= maxToMs
 }

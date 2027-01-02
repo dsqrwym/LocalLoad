@@ -207,7 +207,7 @@ internal class NettyHttp2ConnectionSlot(
 
     private fun connect() {
         if (shuttingDown || finished || connectInProgress || stopSignal.isStopped) return
-        if (!budget.hasRemaining()) {
+        if (!pendingOpenLoopDispatch && !budget.hasRemaining()) {
             markFinished()
             return
         }
@@ -271,7 +271,7 @@ internal class NettyHttp2ConnectionSlot(
                     if (hadPendingOpenLoop && !pendingWarmup && !budget.isWarmupActive) {
                         sink.onError(latencyNs, errorKind, pendingExpected)
                     }
-                    scheduleReconnect(withBackoff = true)
+                    scheduleOpenLoopIdleAfterBackoff()
                 } else {
                     val warmup = budget.isWarmupActive
                     if (!budget.tryAcquire()) {
@@ -292,6 +292,14 @@ internal class NettyHttp2ConnectionSlot(
         connectStartNs: Long,
         errorKind: RequestErrorKind,
     ) {
+        if (shuttingDown || stopSignal.isStopped) {
+            pendingOpenLoopDispatch = false
+            pendingExpectedIntervalNs = 0L
+            pendingStartedDuringWarmup = false
+            ctx.close()
+            markFinished()
+            return
+        }
         val latencyNs = System.nanoTime() - connectStartNs
         val hadPendingOpenLoop = pendingOpenLoopDispatch
         val pendingWarmup = pendingStartedDuringWarmup
@@ -305,6 +313,7 @@ internal class NettyHttp2ConnectionSlot(
                 sink.onError(latencyNs, errorKind, pendingExpected)
             }
             ctx.close()
+            scheduleOpenLoopIdleAfterBackoff()
             return
         }
 
@@ -319,6 +328,9 @@ internal class NettyHttp2ConnectionSlot(
             sink.onError(latencyNs, errorKind, 0L)
         }
         ctx.close()
+        // No H2/H1 pipeline handler was installed yet, so channelInactive never reaches the slot;
+        // reclaim the slot here or TotalRequests runs would hang after a TLS/ALPN failure.
+        scheduleReconnect(withBackoff = true)
     }
 
     private fun installHttp2Pipeline(channel: Channel) {
@@ -364,7 +376,10 @@ internal class NettyHttp2ConnectionSlot(
                 writeH2Stream(ctx, h2Handler!!, expected, warmup)
                 flushIfNeeded(channel)
             }
-            if (activeStreams.size < effectiveMaxStreams && !goAwayReceived && budget.hasRemaining()) {
+            if (activeStreams.isEmpty() && !budget.hasRemaining()) {
+                channel.close()
+                markFinished()
+            } else if (activeStreams.size < effectiveMaxStreams && !goAwayReceived && budget.hasRemaining()) {
                 markIdle()
             }
         } else {
@@ -452,6 +467,24 @@ internal class NettyHttp2ConnectionSlot(
     }
 
     private fun afterH2StreamFinished(ctx: ChannelHandlerContext) {
+        if (
+            isOpenLoop &&
+            !shuttingDown &&
+            !stopSignal.isStopped &&
+            pendingOpenLoopDispatch &&
+            !goAwayReceived &&
+            activeStreams.size < effectiveMaxStreams
+        ) {
+            val expected = pendingExpectedIntervalNs
+            val warmup = pendingStartedDuringWarmup
+            pendingOpenLoopDispatch = false
+            pendingExpectedIntervalNs = 0L
+            pendingStartedDuringWarmup = false
+            h2Handler?.let { handler ->
+                writeH2Stream(ctx, handler, expected, warmup)
+                flushIfNeeded(ctx.channel())
+            }
+        }
         if (goAwayReceived) {
             if (activeStreams.isEmpty()) {
                 ctx.close()
@@ -461,10 +494,10 @@ internal class NettyHttp2ConnectionSlot(
         if (isOpenLoop) {
             if (!shuttingDown && !stopSignal.isStopped) {
                 if (budget.hasRemaining()) {
-                    if (activeStreams.size < effectiveMaxStreams) {
+                    if (!pendingOpenLoopDispatch && activeStreams.size < effectiveMaxStreams) {
                         markIdle()
                     }
-                } else if (activeStreams.isEmpty()) {
+                } else if (activeStreams.isEmpty() && !pendingOpenLoopDispatch) {
                     ctx.close()
                     markFinished()
                 }
@@ -505,11 +538,43 @@ internal class NettyHttp2ConnectionSlot(
             h1Fallback.clear()
         }
         if (shuttingDown || stopSignal.isStopped) {
+            pendingOpenLoopDispatch = false
+            pendingExpectedIntervalNs = 0L
+            pendingStartedDuringWarmup = false
             markFinished()
-        } else if (budget.hasRemaining()) {
-            scheduleReconnect(withBackoff = !goAwayReceived)
+            return
+        }
+        if (pendingOpenLoopDispatch) {
+            if (goAwayReceived) {
+                // Keep the already-budgeted pending request and reconnect immediately after graceful GOAWAY.
+                connect()
+                return
+            }
+            val pendingWarmup = pendingStartedDuringWarmup
+            val pendingExpected = pendingExpectedIntervalNs
+            pendingOpenLoopDispatch = false
+            pendingExpectedIntervalNs = 0L
+            pendingStartedDuringWarmup = false
+            if (!pendingWarmup && !budget.isWarmupActive) {
+                sink.onError(0L, RequestErrorKind.CONNECTION_RESET, pendingExpected)
+            }
+            if (budget.hasRemaining()) {
+                scheduleOpenLoopIdleAfterBackoff()
+            } else {
+                markFinished()
+            }
+            return
+        }
+        if (!budget.hasRemaining()) {
+            markFinished()
+        } else if (isOpenLoop) {
+            if (goAwayReceived) {
+                markIdle()
+            } else {
+                scheduleOpenLoopIdleAfterBackoff()
+            }
         } else {
-            markFinished()
+            scheduleReconnect(withBackoff = !goAwayReceived)
         }
     }
 
@@ -590,6 +655,26 @@ internal class NettyHttp2ConnectionSlot(
             {
                 reconnectFuture = null
                 connect()
+            },
+            RECONNECT_BACKOFF_MS,
+            TimeUnit.MILLISECONDS,
+        )
+    }
+
+    private fun scheduleOpenLoopIdleAfterBackoff() {
+        if (shuttingDown || finished || stopSignal.isStopped || !budget.hasRemaining()) {
+            markFinished()
+            return
+        }
+        reconnectFuture?.cancel(false)
+        reconnectFuture = eventLoop.schedule(
+            {
+                reconnectFuture = null
+                if (shuttingDown || finished || stopSignal.isStopped || !budget.hasRemaining()) {
+                    markFinished()
+                } else {
+                    markIdle()
+                }
             },
             RECONNECT_BACKOFF_MS,
             TimeUnit.MILLISECONDS,

@@ -62,10 +62,10 @@
     <string name="tooltip_mode_step">Cambia el RPS objetivo en escalones programados para probar límites de escala.</string>
     <string name="tooltip_concurrency">Conexiones TCP concurrentes activas (ajustadas automáticamente a 1–100000). Empieza con 10–100 (autocannon usa 10 por defecto) y sube para localizar el punto de inflexión de latencia.</string>
     <string name="tooltip_max_concurrency">Límite superior de conexiones simultáneas en lazo abierto (1–100000). Ajústalo lo bastante alto para sostener el RPS objetivo ante picos de latencia.</string>
-    <string name="tooltip_target_rps">Peticiones por segundo objetivo (0.1–10000000).</string>
+    <string name="tooltip_target_rps">Peticiones por segundo objetivo (0.1–1000000).</string>
     <string name="tooltip_ramp_up_sec">Duración en segundos para subir linealmente de RPS inicial a RPS objetivo (1–86400).</string>
     <string name="tooltip_step_at_sec">Segundo transcurrido en que se activa el RPS de este escalón (0–86400).</string>
-    <string name="tooltip_step_rps">RPS objetivo aplicado al alcanzar el tiempo de este escalón (0–10000000).</string>
+    <string name="tooltip_step_rps">RPS objetivo aplicado al alcanzar el tiempo de este escalón (0–1000000).</string>
     <string name="tooltip_duration_sec">Duración total de medición tras el calentamiento (1–86400 s; autocannon usa 10 s por defecto).</string>
     <string name="tooltip_total_requests">Total de peticiones medidas antes de detenerse (1–100000000), sin contar el calentamiento.</string>
     <string name="tooltip_warmup">Segundos para calentar conexiones, TLS y JIT antes de medir (0–3600). Usa 2–5 s para pruebas estables; 0 omite el calentamiento.</string>

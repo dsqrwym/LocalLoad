@@ -138,8 +138,11 @@ internal class NettyAlpnHttp1Fallback(
             if (pending != null) {
                 writeRequest(channel, pending.first, pending.second)
                 onFlushIfNeeded(channel)
-            } else {
+            } else if (budget.hasRemaining()) {
                 onMarkIdle()
+            } else {
+                channel.close()
+                onMarkFinished()
             }
         } else {
             fillPipeline(channel)
@@ -198,7 +201,12 @@ internal class NettyAlpnHttp1Fallback(
                 ctx.close()
             } else if (isOpenLoop) {
                 if (inFlight == 0 && !isStopping()) {
-                    if (budget.hasRemaining()) onMarkIdle() else onMarkFinished()
+                    if (budget.hasRemaining()) {
+                        onMarkIdle()
+                    } else {
+                        ctx.close()
+                        onMarkFinished()
+                    }
                 }
             } else {
                 fillPipeline(ctx.channel())

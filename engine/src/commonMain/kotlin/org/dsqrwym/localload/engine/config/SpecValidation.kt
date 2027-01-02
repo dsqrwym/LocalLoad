@@ -86,7 +86,7 @@ public object SpecValidator {
                         )
                     )
                 }
-                validateRateSpec(mode.rate, errors)
+                validateRateSpec(mode.rate, spec.stopCondition, errors)
             }
         }
 
@@ -384,26 +384,39 @@ public object SpecValidator {
 
     private fun validateRateSpec(
         rate: RateSpec,
+        stopCondition: StopCondition,
         errors: MutableList<ValidationError>,
     ) {
         when (rate) {
             is RateSpec.Constant -> {
-                if (!rate.rps.isFinite() || rate.rps <= 0.0) {
+                if (!rate.rps.isFinite() || rate.rps <= 0.0 || rate.rps > EngineConstants.MAX_RPS) {
                     errors.add(
-                        ValidationError("mode.rate.rps", ValidationErrorCode.INVALID_RATE_SPEC, "Constant RPS must be finite and > 0.")
+                        ValidationError(
+                            "mode.rate.rps",
+                            ValidationErrorCode.INVALID_RATE_SPEC,
+                            "Constant RPS must be finite and within (0, ${EngineConstants.MAX_RPS}].",
+                        )
                     )
                 }
             }
 
             is RateSpec.Ramp -> {
-                if (!rate.startRps.isFinite() || rate.startRps < 0.0) {
+                if (!rate.startRps.isFinite() || rate.startRps < 0.0 || rate.startRps > EngineConstants.MAX_RPS) {
                     errors.add(
-                        ValidationError("mode.rate.startRps", ValidationErrorCode.INVALID_RATE_SPEC, "Start RPS must be finite and >= 0.")
+                        ValidationError(
+                            "mode.rate.startRps",
+                            ValidationErrorCode.INVALID_RATE_SPEC,
+                            "Start RPS must be finite and within [0, ${EngineConstants.MAX_RPS}].",
+                        )
                     )
                 }
-                if (!rate.targetRps.isFinite() || rate.targetRps <= 0.0) {
+                if (!rate.targetRps.isFinite() || rate.targetRps <= 0.0 || rate.targetRps > EngineConstants.MAX_RPS) {
                     errors.add(
-                        ValidationError("mode.rate.targetRps", ValidationErrorCode.INVALID_RATE_SPEC, "Target RPS must be finite and > 0.")
+                        ValidationError(
+                            "mode.rate.targetRps",
+                            ValidationErrorCode.INVALID_RATE_SPEC,
+                            "Target RPS must be finite and within (0, ${EngineConstants.MAX_RPS}].",
+                        )
                     )
                 }
                 if (rate.rampUpMs <= 0L) {
@@ -418,10 +431,33 @@ public object SpecValidator {
                     errors.add(
                         ValidationError("mode.rate.steps", ValidationErrorCode.INVALID_RATE_SPEC, "Step rate must define at least one step.")
                     )
-                } else if (rate.steps.any { it.atMs < 0L || !it.rps.isFinite() || it.rps < 0.0 }) {
+                } else if (rate.steps.any { it.atMs < 0L || !it.rps.isFinite() || it.rps < 0.0 || it.rps > EngineConstants.MAX_RPS }) {
                     errors.add(
-                        ValidationError("mode.rate.steps", ValidationErrorCode.INVALID_RATE_SPEC, "Step points require atMs >= 0 and finite rps >= 0.")
+                        ValidationError(
+                            "mode.rate.steps",
+                            ValidationErrorCode.INVALID_RATE_SPEC,
+                            "Step points require atMs >= 0 and finite rps within [0, ${EngineConstants.MAX_RPS}].",
+                        )
                     )
+                } else if (rate.steps.none { it.rps > 0.0 }) {
+                    errors.add(
+                        ValidationError(
+                            "mode.rate.steps",
+                            ValidationErrorCode.INVALID_RATE_SPEC,
+                            "Step rate must include at least one step with RPS > 0.",
+                        )
+                    )
+                } else if (stopCondition is StopCondition.TotalRequests) {
+                    val sorted = rate.steps.sortedBy { it.atMs }
+                    if (sorted.last().rps <= 0.0) {
+                        errors.add(
+                            ValidationError(
+                                "mode.rate.steps",
+                                ValidationErrorCode.INVALID_RATE_SPEC,
+                                "Final step RPS must be > 0 when stopping by total requests.",
+                            )
+                        )
+                    }
                 }
             }
 
@@ -430,14 +466,39 @@ public object SpecValidator {
                     errors.add(
                         ValidationError("mode.rate.segments", ValidationErrorCode.INVALID_RATE_SPEC, "Composite rate must define at least one segment.")
                     )
-                } else if (rate.segments.any { it.fromMs < 0L || it.toMs <= it.fromMs || !it.rps.isFinite() || it.rps < 0.0 }) {
+                } else if (
+                    rate.segments.any {
+                        it.fromMs < 0L || it.toMs <= it.fromMs || !it.rps.isFinite() || it.rps < 0.0 || it.rps > EngineConstants.MAX_RPS
+                    }
+                ) {
                     errors.add(
                         ValidationError(
                             "mode.rate.segments",
                             ValidationErrorCode.INVALID_RATE_SPEC,
-                            "Segments require 0 <= fromMs < toMs and finite rps >= 0.",
+                            "Segments require 0 <= fromMs < toMs and finite rps within [0, ${EngineConstants.MAX_RPS}].",
                         )
                     )
+                } else if (rate.segments.none { it.rps > 0.0 }) {
+                    errors.add(
+                        ValidationError(
+                            "mode.rate.segments",
+                            ValidationErrorCode.INVALID_RATE_SPEC,
+                            "Composite rate must include at least one segment with RPS > 0.",
+                        )
+                    )
+                } else if (stopCondition is StopCondition.TotalRequests && stopCondition.count > 0L) {
+                    val maxExpected = rate.segments.sumOf {
+                        ((it.toMs - it.fromMs).toDouble() / MS_PER_SECOND.toDouble()) * it.rps
+                    }
+                    if (maxExpected < stopCondition.count.toDouble()) {
+                        errors.add(
+                            ValidationError(
+                                "mode.rate.segments",
+                                ValidationErrorCode.INVALID_RATE_SPEC,
+                                "Composite schedule capacity ($maxExpected requests) is below total request count (${stopCondition.count}).",
+                            )
+                        )
+                    }
                 }
             }
         }

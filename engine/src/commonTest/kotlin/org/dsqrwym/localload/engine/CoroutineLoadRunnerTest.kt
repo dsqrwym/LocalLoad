@@ -1,7 +1,9 @@
 package org.dsqrwym.localload.engine
 
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.test.runTest
+import kotlinx.coroutines.withContext
 import org.dsqrwym.localload.engine.capabilities.RequestErrorKind
 import org.dsqrwym.localload.engine.config.LoadMode
 import org.dsqrwym.localload.engine.config.LoadTestSpec
@@ -140,5 +142,38 @@ class CoroutineLoadRunnerTest {
             ),
             filtered,
         )
+    }
+
+    @Test
+    fun openLoopIsThreadSafeOnMultithreadedDispatcher() = runTest {
+        val v = validated(
+            LoadTestSpec(
+                url = "https://example.com/open-mt",
+                mode = LoadMode.OpenLoop(
+                    rate = RateSpec.Constant(rps = 5_000.0),
+                    maxConcurrency = 64,
+                ),
+                stopCondition = StopCondition.TotalRequests(150L),
+            )
+        )
+        val metrics = MetricsEngine(v.spec, "TestRunner", 1_000L, "open-mt")
+        val stopSignal = StopSignal()
+
+        withContext(Dispatchers.Default) {
+            CoroutineLoadRunner.execute(
+                spec = v.prepared,
+                sink = metrics,
+                onWarmupFinished = { metrics.markWarmupFinished() },
+                stopSignal = stopSignal,
+            ) {
+                delay(1.milliseconds)
+                SingleRequestOutcome(statusCode = 200, bodyBytesRead = 8L)
+            }
+        }
+
+        val report = metrics.buildReport(finalElapsedMs = 500L)
+        assertEquals(150L, report.totalRequests)
+        assertEquals(150L, report.successCount)
+        assertEquals(0L, report.errorCount)
     }
 }

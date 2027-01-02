@@ -10,6 +10,7 @@ public object EngineConstants {
     public const val MAX_CONCURRENCY: Int = 100_000
     public const val MAX_PIPELINING_FACTOR: Int = 64
     public const val MAX_IO_THREADS: Int = 1_024
+    public const val MAX_RPS: Double = 1_000_000.0
 }
 
 internal const val HISTOGRAM_LOWEST_NS: Long = 1_000L

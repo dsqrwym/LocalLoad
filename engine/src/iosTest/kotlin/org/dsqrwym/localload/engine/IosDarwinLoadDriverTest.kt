@@ -38,6 +38,7 @@ class IosDarwinLoadDriverTest {
         assertTrue(caps.supportsKeepAlive)
         assertTrue(caps.supportsCompressionControl)
         assertTrue(caps.supportsHttp2)
+        assertFalse(caps.supportsConnectTimeout)
         assertTrue(caps.supportsInsecureTls)
         assertTrue(caps.supportsExactConcurrency)
         assertTrue(caps.supportsWireByteCounts)

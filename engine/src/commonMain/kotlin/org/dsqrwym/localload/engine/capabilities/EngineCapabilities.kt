@@ -17,6 +17,7 @@ public data class EngineCapabilities(
     public val supportsHttpVersionSelection: Boolean,
     public val supportsHttp2: Boolean,
     public val supportsPipelining: Boolean,
+    public val supportsConnectTimeout: Boolean,
     public val supportsInsecureTls: Boolean,
     public val supportsExactConcurrency: Boolean,
     public val supportsWireByteCounts: Boolean,

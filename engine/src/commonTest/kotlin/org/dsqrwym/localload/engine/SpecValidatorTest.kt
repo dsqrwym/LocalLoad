@@ -1,5 +1,6 @@
 package org.dsqrwym.localload.engine
 
+import org.dsqrwym.localload.engine.config.EngineConstants
 import org.dsqrwym.localload.engine.config.HttpMethod
 import org.dsqrwym.localload.engine.config.HttpOptions
 import org.dsqrwym.localload.engine.config.LoadMode
@@ -137,5 +138,85 @@ class SpecValidatorTest {
         assertTrue(ValidationErrorCode.INVALID_PIPELINING_FACTOR in codes)
         assertTrue(ValidationErrorCode.INVALID_IO_THREADS in codes)
         assertTrue(ValidationErrorCode.INVALID_ERROR_RATE in codes)
+    }
+
+    @Test
+    fun rejectsRatesAboveMaxRpsAndStallingSchedules() {
+        val aboveMax = EngineConstants.MAX_RPS + 1.0
+
+        val constOver = SpecValidator.validate(
+            LoadTestSpec(
+                url = "http://127.0.0.1:8080/",
+                mode = LoadMode.OpenLoop(RateSpec.Constant(aboveMax), maxConcurrency = 4),
+            )
+        )
+        assertTrue(assertIs<ValidationResult.Invalid>(constOver).errors.any { it.code == ValidationErrorCode.INVALID_RATE_SPEC })
+
+        val rampOver = SpecValidator.validate(
+            LoadTestSpec(
+                url = "http://127.0.0.1:8080/",
+                mode = LoadMode.OpenLoop(RateSpec.Ramp(aboveMax, 100.0, 1_000L), maxConcurrency = 4),
+            )
+        )
+        assertTrue(assertIs<ValidationResult.Invalid>(rampOver).errors.any { it.code == ValidationErrorCode.INVALID_RATE_SPEC })
+
+        val stepAllZero = SpecValidator.validate(
+            LoadTestSpec(
+                url = "http://127.0.0.1:8080/",
+                mode = LoadMode.OpenLoop(
+                    RateSpec.Step(listOf(RateSpec.StepPoint(0L, 0.0), RateSpec.StepPoint(1_000L, 0.0))),
+                    maxConcurrency = 4,
+                ),
+            )
+        )
+        assertTrue(assertIs<ValidationResult.Invalid>(stepAllZero).errors.any { it.code == ValidationErrorCode.INVALID_RATE_SPEC })
+
+        val stepTrailingZeroDuration = SpecValidator.validate(
+            LoadTestSpec(
+                url = "http://127.0.0.1:8080/",
+                mode = LoadMode.OpenLoop(
+                    RateSpec.Step(listOf(RateSpec.StepPoint(0L, 50.0), RateSpec.StepPoint(1_000L, 0.0))),
+                    maxConcurrency = 4,
+                ),
+                stopCondition = StopCondition.Duration(2_000L),
+            )
+        )
+        assertIs<ValidationResult.Valid<*>>(stepTrailingZeroDuration)
+
+        val stepTrailingZeroTotal = SpecValidator.validate(
+            LoadTestSpec(
+                url = "http://127.0.0.1:8080/",
+                mode = LoadMode.OpenLoop(
+                    RateSpec.Step(listOf(RateSpec.StepPoint(0L, 50.0), RateSpec.StepPoint(1_000L, 0.0))),
+                    maxConcurrency = 4,
+                ),
+                stopCondition = StopCondition.TotalRequests(10L),
+            )
+        )
+        assertTrue(assertIs<ValidationResult.Invalid>(stepTrailingZeroTotal).errors.any { it.code == ValidationErrorCode.INVALID_RATE_SPEC })
+
+        val compositeUnderCapacity = SpecValidator.validate(
+            LoadTestSpec(
+                url = "http://127.0.0.1:8080/",
+                mode = LoadMode.OpenLoop(
+                    RateSpec.Composite(listOf(RateSpec.Segment(0L, 1_000L, 10.0))),
+                    maxConcurrency = 4,
+                ),
+                stopCondition = StopCondition.TotalRequests(50L),
+            )
+        )
+        assertTrue(assertIs<ValidationResult.Invalid>(compositeUnderCapacity).errors.any { it.code == ValidationErrorCode.INVALID_RATE_SPEC })
+
+        val compositeEnoughCapacity = SpecValidator.validate(
+            LoadTestSpec(
+                url = "http://127.0.0.1:8080/",
+                mode = LoadMode.OpenLoop(
+                    RateSpec.Composite(listOf(RateSpec.Segment(0L, 1_000L, 100.0))),
+                    maxConcurrency = 4,
+                ),
+                stopCondition = StopCondition.TotalRequests(50L),
+            )
+        )
+        assertIs<ValidationResult.Valid<*>>(compositeEnoughCapacity)
     }
 }

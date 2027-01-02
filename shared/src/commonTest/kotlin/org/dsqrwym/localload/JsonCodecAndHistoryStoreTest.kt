@@ -7,6 +7,7 @@ import org.dsqrwym.localload.engine.config.HttpVersion
 import org.dsqrwym.localload.engine.metrics.DistributionStats
 import org.dsqrwym.localload.engine.metrics.LatencyStats
 import org.dsqrwym.localload.engine.metrics.LoadTestReport
+import org.dsqrwym.localload.engine.metrics.PercentilePoint
 import org.dsqrwym.localload.format.HumanFormatter
 import org.dsqrwym.localload.format.JsonBodyFormatter.expectsJsonBody
 import org.dsqrwym.localload.format.JsonBodyFormatter.prettyPrintJsonOrNull
@@ -21,6 +22,7 @@ import org.dsqrwym.localload.storage.HistoryStore
 import org.dsqrwym.localload.storage.PresetStep
 import org.dsqrwym.localload.storage.RequestPreset
 import org.dsqrwym.localload.storage.SettingsStore
+import org.dsqrwym.localload.ui.components.PercentileTailAxis
 import org.dsqrwym.localload.viewmodel.HeaderRow
 import org.dsqrwym.localload.viewmodel.LoadTestViewModel
 import org.dsqrwym.localload.viewmodel.supportsRequestBody
@@ -205,5 +207,44 @@ class JsonCodecAndHistoryStoreTest {
         assertTrue(HttpMethod.PUT.supportsRequestBody())
         assertTrue(HttpMethod.PATCH.supportsRequestBody())
         assertTrue(HttpMethod.DELETE.supportsRequestBody())
+    }
+
+    @Test
+    fun percentileTailAxisMapsAndAlignsLogarithmicPercentiles() {
+        assertEquals(0.0, PercentileTailAxis.percentileToTailX(0.0), 1e-9)
+        assertEquals(0.3010299956639812, PercentileTailAxis.percentileToTailX(50.0), 1e-6)
+        assertEquals(1.0, PercentileTailAxis.percentileToTailX(90.0), 1e-6)
+        assertEquals(2.0, PercentileTailAxis.percentileToTailX(99.0), 1e-6)
+        assertEquals(3.0, PercentileTailAxis.percentileToTailX(99.9), 1e-6)
+
+        assertEquals("0%", PercentileTailAxis.formatTailX(0.0))
+        assertEquals("50%", PercentileTailAxis.formatTailX(PercentileTailAxis.percentileToTailX(50.0)))
+        assertEquals("90%", PercentileTailAxis.formatTailX(1.0))
+        assertEquals("99%", PercentileTailAxis.formatTailX(2.0))
+        assertEquals("99.9%", PercentileTailAxis.formatTailX(3.0))
+
+        val shortSeries = listOf(
+            PercentilePoint(0.0, 1_000_000L, 1L),
+            PercentilePoint(50.0, 2_000_000L, 5L),
+            PercentilePoint(99.0, 5_000_000L, 10L),
+            PercentilePoint(100.0, 5_000_000L, 10L),
+        )
+        val longSeries = listOf(
+            PercentilePoint(0.0, 1_000_000L, 1L),
+            PercentilePoint(25.0, 1_500_000L, 25L),
+            PercentilePoint(50.0, 2_500_000L, 50L),
+            PercentilePoint(75.0, 3_000_000L, 75L),
+            PercentilePoint(90.0, 4_000_000L, 90L),
+            PercentilePoint(99.0, 8_000_000L, 99L),
+            PercentilePoint(100.0, 8_000_000L, 100L),
+        )
+        val mappedShort = PercentileTailAxis.mapSeriesPoints(shortSeries)
+        val mappedLong = PercentileTailAxis.mapSeriesPoints(longSeries)
+        // Duplicate 100% synthetic point is stripped so curves stop at the true resolved tail.
+        assertEquals(3, mappedShort.size)
+        assertEquals(6, mappedLong.size)
+        // Both P50 and P99 share identical X coordinates despite different series lengths.
+        assertEquals(mappedShort[1].first, mappedLong[2].first, 1e-9)
+        assertEquals(mappedShort[2].first, mappedLong[5].first, 1e-9)
     }
 }

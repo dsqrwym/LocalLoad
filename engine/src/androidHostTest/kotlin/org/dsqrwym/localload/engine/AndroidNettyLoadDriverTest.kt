@@ -52,11 +52,12 @@ class AndroidNettyLoadDriverTest {
 
     @Test
     fun exposesAndroidNettyCapabilities() {
-        (val engineName, val supportsKeepAlive, val supportsHttp2, val supportsPipelining, val supportsWireByteCounts, val limitations) = currentEngineCapabilities()
+        (val engineName, val supportsKeepAlive, val supportsHttp2, val supportsPipelining, val supportsConnectTimeout, val supportsWireByteCounts, val limitations) = currentEngineCapabilities()
         assertEquals("Netty 4 (Android / NIO)", engineName)
         assertTrue(supportsWireByteCounts)
         assertTrue(supportsHttp2)
         assertTrue(supportsPipelining)
+        assertTrue(supportsConnectTimeout)
         assertTrue(supportsKeepAlive)
         assertTrue(limitations.isEmpty())
     }

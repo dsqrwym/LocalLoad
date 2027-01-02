@@ -184,6 +184,12 @@ internal class NettyLoadDriver(
                             val elapsedMs = (System.nanoTime() - phaseStartNs) / NS_PER_MILLISECOND
                             val rps = schedule.rpsAt(elapsedMs)
                             if (rps <= 0.0) {
+                                if (!isWarmupNow && schedule.isExhaustedAt(elapsedMs)) {
+                                    for (s in slots) {
+                                        s.finishWhenIdle()
+                                    }
+                                    break
+                                }
                                 LockSupport.parkNanos(NS_PER_MILLISECOND)
                                 nextSendNs = System.nanoTime()
                                 continue
@@ -199,6 +205,12 @@ internal class NettyLoadDriver(
 
                             val slot = idleSlots.poll()
                             if (slot == null) {
+                                if (!budget.hasRemaining()) {
+                                    for (s in slots) {
+                                        s.finishWhenIdle()
+                                    }
+                                    break
+                                }
                                 LockSupport.parkNanos(OPEN_LOOP_IDLE_PARK_NS)
                                 continue
                             }

@@ -25,10 +25,10 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build Windows MSI installer
-        run: ./gradlew :desktopApp:packageReleaseMsi --stacktrace
+        run: ./gradlew.bat :desktopApp:packageReleaseMsi --stacktrace
 
       - name: Upload Windows MSI
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: windows-msi
           path: desktopApp/build/compose/binaries/main-release/msi/*.msi
@@ -45,6 +45,9 @@ jobs:
           java-version: '25'
           distribution: 'temurin'
 
+      - name: Make gradlew executable
+        run: chmod +x ./gradlew
+
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v6
 
@@ -52,7 +55,7 @@ jobs:
         run: ./gradlew :desktopApp:packageReleaseDmg --stacktrace
 
       - name: Upload macOS DMG
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: macos-dmg
           path: desktopApp/build/compose/binaries/main-release/dmg/*.dmg
@@ -79,7 +82,7 @@ jobs:
       - name: Install Linux packaging dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y xvfb fakeroot rpm
+          sudo apt-get install -y xvfb fakeroot rpm libgl1 libgl1-mesa-dri libxrender1 libxtst6 libxi6
 
       - name: Make gradlew executable
         run: chmod +x ./gradlew
@@ -88,7 +91,7 @@ jobs:
         uses: gradle/actions/setup-gradle@v6
 
       - name: Build Linux DEB, Android debug APK, and Web WasmJS bundle
-        run: xvfb-run -a ./gradlew :desktopApp:packageReleaseDeb :androidApp:assembleDebug :webApp:wasmJsBrowserDistribution --stacktrace
+        run: xvfb-run -a -s "-screen 0 1280x960x24" ./gradlew :desktopApp:packageReleaseDeb :androidApp:assembleDebug :webApp:wasmJsBrowserDistribution --stacktrace
 
       - name: Stage Android APK and Web WasmJS archive
         run: |
@@ -97,14 +100,14 @@ jobs:
           (cd webApp/build/dist/wasmJs/productionExecutable && zip -r "$GITHUB_WORKSPACE/build/release-artifacts/localload-web-wasm.zip" .)
 
       - name: Upload Linux DEB
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: linux-deb
           path: desktopApp/build/compose/binaries/main-release/deb/*.deb
           if-no-files-found: error
 
       - name: Upload Android APK and Web WasmJS archive
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: android-and-web
           path: build/release-artifacts/*
@@ -119,13 +122,14 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - name: Download release artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: release-assets
           merge-multiple: true
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
           files: release-assets/*
